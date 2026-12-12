@@ -11,12 +11,19 @@ TARGET="arm64-apple-macos13.0"
 
 mkdir -p "$BUILD"
 
-echo "==> 编译 Swift 源码"
+echo "==> 编译 Swift 源码（arm64 + x86_64 通用二进制）"
 swiftc -swift-version 5 -O \
-    -target "$TARGET" \
+    -target "arm64-apple-macos13.0" \
     Sources/*.swift \
-    -o "$BUILD/$APP_NAME" \
+    -o "$BUILD/$APP_NAME-arm64" \
     -framework AppKit -framework WebKit -framework ServiceManagement
+swiftc -swift-version 5 -O \
+    -target "x86_64-apple-macos13.0" \
+    Sources/*.swift \
+    -o "$BUILD/$APP_NAME-x86_64" \
+    -framework AppKit -framework WebKit -framework ServiceManagement
+lipo -create "$BUILD/$APP_NAME-arm64" "$BUILD/$APP_NAME-x86_64" -output "$BUILD/$APP_NAME"
+lipo -info "$BUILD/$APP_NAME"
 
 echo "==> 生成应用图标"
 swift Tools/make_icon.swift "$BUILD/icon_1024.png"
