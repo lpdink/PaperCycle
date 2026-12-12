@@ -252,7 +252,8 @@ func renderPreviews(outDir: String) {
     let fm = FileManager.default
     try? fm.createDirectory(atPath: outDir, withIntermediateDirectories: true)
     let tmp = fm.temporaryDirectory.appendingPathComponent("papercycle-preview-\(UUID().uuidString)")
-    let urls = DemoArt.makeLibrary(in: tmp)
+    let lib = tmp.appendingPathComponent("Aurora Demo Wallpapers")
+    let urls = DemoArt.makeLibrary(in: lib)
     defer { try? fm.removeItem(at: tmp) }
 
     let store = Store(prefix: "papercycle.preview.\(UUID().uuidString)", autostart: false)
@@ -266,7 +267,7 @@ func renderPreviews(outDir: String) {
         comp(DailyInfo(date: Store.todayString(), title: "山脊之上的晨光", copyright: "© Demo/Getty Images",
                        path: dailyDemo.path, sourceURL: "https://example.com/x.jpg", market: m), nil)
     }
-    store.settings.folders = [FolderEntry(path: tmp.path)]
+    store.settings.folders = [FolderEntry(path: lib.path)]
     store.settings.intervalValue = 30
     store.settings.intervalUnit = .minutes
     store.rescanSync()
@@ -311,6 +312,8 @@ func renderPreviews(outDir: String) {
             panel.webView.evaluateJavaScript("window.__pcSetTab('\(tab)');", completionHandler: nil)
         }
         spin(1.2)   // 等缩略图 scheme 响应与布局
+        panel.pushState()   // 快照前取最新状态（渲染 harness 未接 tickHandler）
+        spin(0.4)
         var done = false
         panel.webView.takeSnapshot(with: nil) { image, _ in
             if let image,
