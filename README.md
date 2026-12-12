@@ -19,17 +19,17 @@
 
 <div align="center">
 
-### [📦 点我下载最新版 PaperCycle.zip](https://github.com/lpdink/PaperCycle/releases/latest/download/PaperCycle.zip)
+### [💿 点我下载最新版 PaperCycle.dmg](https://github.com/lpdink/PaperCycle/releases/latest/download/PaperCycle.dmg)
 
-链接永远指向最新 release · 无需编译 · 下载即用
+标准 macOS 磁盘映像 · 链接永远指向最新 release · 无需编译
 （也可以去 [Releases 页面](https://github.com/lpdink/PaperCycle/releases/latest) 看更新说明）
 
 </div>
 
 ## 安装（三步）
 
-1. **解压** 下载到的 `PaperCycle.zip`，得到 `PaperCycle.app`
-2. **拖进** 「应用程序」文件夹（`/Applications`）
+1. **双击** 下载到的 `PaperCycle.dmg`，挂载出安装窗口
+2. **拖拽** 窗口里的 PaperCycle 图标到右边的 Applications 文件夹（窗口内有箭头指引）
 3. **首次打开**：在 app 上 **右键 → 打开** → 弹窗里再点「打开」
    （因为未做 Apple 公证，直接双击会被 Gatekeeper 拦；右键打开一次后即可正常双击）
    如果仍被拦，终端执行一次：
@@ -100,6 +100,7 @@ A：不会。唯一网络请求是向 Bing 拉取每日图；其余全部本地�
 git clone git@github.com:lpdink/PaperCycle.git
 cd PaperCycle
 ./build.sh --install --run     # 编译 + 图标 + 组装 + 签名 + 安装 + 启动
+./Tools/make_dmg.sh            # 另出标准安装映像 build/PaperCycle.dmg（拖拽安装窗口）
 ```
 
 测试：
@@ -115,6 +116,7 @@ PAPER_CYCLE_SMOKE=1 ./build/PaperCycle       # 活体冒烟：托盘 + 面板 + 
 借鉴 [magpie](https://github.com/yetone/magpie) 的产品形态与渲染路线（原生托盘壳 + 系统 WebView 渲染 Web UI），
 去掉跨平台包袱，纯 Swift 实现：
 
+- **分发**：`Tools/make_dmg.sh` 用 dmgbuild 生成 UDZO 压缩 DMG（含拖拽安装背景、Applications 快捷方式、卷图标），双击挂载即拖即装
 - **AppKit 壳**：`NSStatusItem` + 固定尺寸锚定 `NSPanel`（nonactivating，首次点击即生效）+ 独立 `NSWindow`
 - **WKWebView 渲染**：`Resources/ui.html` 单文件双布局；JS→Swift 消息桥、Swift→JS 状态推流；
   缩略图自定义 `pcimg://` scheme（CGImageSource 解码 + 缓存）
