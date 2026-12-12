@@ -65,8 +65,10 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
         let fm = FileManager.default
         var folders: [[String: Any]] = []
         for f in s.folders {
-            folders.append(["id": f.id.uuidString, "path": f.path, "name": f.displayName,
-                            "enabled": f.enabled, "count": store.folderCounts[f.id] ?? 0])
+            folders.append(["id": f.id.uuidString, "path": f.path,
+                            "name": f.isBuiltin ? "Bing 每日壁纸" : f.displayName,
+                            "enabled": f.enabled, "count": store.folderCounts[f.id] ?? 0,
+                            "builtin": f.isBuiltin])
         }
         let images = store.images.prefix(400).map { ["p": $0.path, "n": $0.lastPathComponent] }
         let state: [String: Any] = [

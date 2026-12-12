@@ -31,6 +31,8 @@ final class Store: ObservableObject {
     /// 测试注入：拦截 Bing 取图
     var dailyProvider: ((String, String, Int, @escaping (DailyInfo?, Error?) -> Void) -> Void)?
     private var rotationSnapshot: (running: Bool, remaining: TimeInterval?)?
+    /// 每日图缓存目录（测试可注入）；作为内置图库源自动入库
+    var dailyCacheDir: URL = BingClient.cacheDir
 
     let prefix: String
     private var bag: [Int] = []
@@ -63,6 +65,7 @@ final class Store: ObservableObject {
         }
         syncLoginItemStatus()
         dailyInfo = BingClient.cachedInfos().first
+        if !BingClient.cachedInfos().isEmpty { ensureBuiltinFolder() }
         rescan()
         if settings.dailyMode {
             rotationSnapshot = (settings.startOnLaunch, nil)
@@ -443,6 +446,7 @@ final class Store: ObservableObject {
                 self.dailyInfo = info
                 self.dailyError = nil
                 self.nextDailyChange = BingClient.nextMidnight()
+                self.ensureBuiltinFolder()
                 if apply { self.applyDaily(info) }
             } else {
                 self.dailyError = "Bing 取图失败：\(err?.localizedDescription ?? "网络错误") · 30 分钟后重试"
@@ -483,7 +487,16 @@ final class Store: ObservableObject {
     }
 
     func removeFolder(_ id: UUID) {
+        guard let entry = settings.folders.first(where: { $0.id == id }), !entry.isBuiltin else { return }
         mutateSettings { $0.folders.removeAll { $0.id == id } }
+        rescan()
+    }
+
+    /// Bing 每日缓存作为内置图库源：取到的每日图自动进入轮换池，可随意切换
+    func ensureBuiltinFolder() {
+        let path = dailyCacheDir.standardizedFileURL.path
+        guard !settings.folders.contains(where: { $0.path == path }) else { return }
+        mutateSettings { $0.folders.append(FolderEntry(path: path, builtin: true)) }
         rescan()
     }
 

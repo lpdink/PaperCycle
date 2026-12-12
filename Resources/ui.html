@@ -355,7 +355,7 @@ function dailyHistHTML(){
 function dailyToggleRow(caption){
   return `<div class="trow">${ICON.window}
     <div class="grow"><div class="tt">每日模式</div><div class="tc">${caption}</div></div>
-    <label class="switch"><input type="checkbox" data-toggle="dailyMode" ${S.dailyMode?"checked":""}><i></i></label></div>`;
+    <label class="switch" data-switch="dailyMode"><input type="checkbox" data-toggle="dailyMode" ${S.dailyMode?"checked":""}><i></i></label></div>`;
 }
 function dailySelectsHTML(){
   return `<div class="row" style="margin:0">
@@ -372,11 +372,13 @@ function foldersHTML(big){
   if(!S.folders.length) return `<div class="drop">${ICON.folder}<p>点击「添加文件夹」开始</p>
     <span>支持 PNG · JPG · HEIC · WebP · TIFF · GIF · BMP · AVIF，含子文件夹</span></div>`;
   return S.folders.map(f => `<div class="frow ${big?"frow-big":""}">
-    <svg class="fi" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>
-    <div class="grow"><div class="fn">${esc(f.name)}</div><div class="fp">${esc(f.path)}</div></div>
+    ${f.builtin
+      ? `<svg class="fi" viewBox="0 0 24 24" style="fill:none;stroke:var(--teal);stroke-width:2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14 0 18M12 3c-3 3.5-3 14 0 18"/></svg>`
+      : `<svg class="fi" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>`}
+    <div class="grow"><div class="fn">${esc(f.name)}${f.builtin?` <span class="badge" style="margin-left:6px">自动入库</span>`:""}</div><div class="fp">${esc(f.path)}</div></div>
     <span class="badge">${f.count}</span>
-    <label class="switch"><input type="checkbox" data-folder="${f.id}" ${f.enabled?"checked":""}><i></i></label>
-    <button class="del" data-cmd="removeFolder" data-arg="${f.id}" title="移除">${ICON.trash}</button></div>`).join("");
+    <label class="switch" data-switch="folder:${f.id}"><input type="checkbox" data-folder="${f.id}" ${f.enabled?"checked":""}><i></i></label>
+    ${f.builtin ? "" : `<button class="del" data-cmd="removeFolder" data-arg="${f.id}" title="移除">${ICON.trash}</button>`}</div>`).join("");
 }
 function chipsHTML(){
   return `<div class="chips">${PRESETS.map(p =>
@@ -405,7 +407,7 @@ function togglesHTML(){
   ];
   return T.map(t => `<div class="trow">${ICON[t[1]]||ICON.switch}
     <div class="grow"><div class="tt">${t[2]}</div>${t[3]?`<div class="tc">${t[3]}</div>`:""}</div>
-    <label class="switch"><input type="checkbox" data-toggle="${t[0]}" ${t[0]==="launchAtLogin"?(S.settings.launchAtLogin?"checked":""):(S.settings[t[0]]?"checked":"")}><i></i></label></div>`).join("");
+    <label class="switch" data-switch="${t[0]}"><input type="checkbox" data-toggle="${t[0]}" ${t[0]==="launchAtLogin"?(S.settings.launchAtLogin?"checked":""):(S.settings[t[0]]?"checked":"")}><i></i></label></div>`).join("");
 }
 function galleryHTML(limit, mini){
   const list = S.images.slice(0, limit);
@@ -623,9 +625,20 @@ function activate(el){
 }
 document.addEventListener("pointerdown", e => {
   if(!e.target.closest("#ctx")) hideCtx();
+  const sw = e.target.closest(".switch");
+  if(sw){
+    e.preventDefault();
+    const input = sw.querySelector("input");
+    pending = input ? {el: input, x: e.clientX, y: e.clientY} : null;
+    return;
+  }
   const el = e.target.closest("[data-cmd],[data-tab],[data-preset],[data-step],[data-set],[data-swatch],[data-more],[data-daily-on],[data-daily-off],input[data-toggle],input[data-folder]");
   if(el && el.tagName === "INPUT"){ e.preventDefault(); }
   pending = el ? {el, x: e.clientX, y: e.clientY} : null;
+}, true);
+// 开关的原生 click 一律拦截：状态只走 bridge → Store → 回推，避免视觉与真实状态脱节
+document.addEventListener("click", e => {
+  if(e.target.closest(".switch")) e.preventDefault();
 }, true);
 document.addEventListener("pointerup", e => {
   if(!pending) return;

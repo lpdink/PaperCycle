@@ -72,6 +72,8 @@ struct FolderEntry: Codable, Identifiable, Equatable {
     var id = UUID()
     var path: String
     var enabled: Bool = true
+    var builtin: Bool? = nil
+    var isBuiltin: Bool { builtin == true }
     var displayName: String { (path as NSString).lastPathComponent }
 }
 
@@ -130,7 +132,9 @@ enum LibraryScanner {
         var result = ScanResult()
         var seen = Set<String>()
         let fm = FileManager.default
-        for entry in entries where entry.enabled {
+        // 内置源（Bing 缓存）优先认领文件，避免被父级用户文件夹递归重复计入
+        let ordered = entries.sorted { ($0.isBuiltin ? 0 : 1) < ($1.isBuiltin ? 0 : 1) }
+        for entry in ordered where entry.enabled {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: entry.path, isDirectory: &isDir) else {
                 result.missing.append(entry.path)

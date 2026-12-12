@@ -175,7 +175,10 @@ enum SelfTest {
         let prefix2 = "papercycle.selftest2.\(UUID().uuidString)"
         let st2 = Store(prefix: prefix2, autostart: false)
         st2.applyOverride = { _ in true }
-        let dailyImg = tmp.appendingPathComponent("daily-demo.jpg")
+        let bingCache = tmp.appendingPathComponent("bingcache")
+        try? FileManager.default.createDirectory(at: bingCache, withIntermediateDirectories: true)
+        st2.dailyCacheDir = bingCache
+        let dailyImg = bingCache.appendingPathComponent("daily-demo.jpg")
         _ = DemoArt.writeImage(to: dailyImg, width: 1920, height: 1080, seed: 9)
         st2.dailyProvider = { m, _, _, comp in
             comp(DailyInfo(date: Store.todayString(), title: "演示每日图", copyright: "© Demo",
@@ -187,6 +190,13 @@ enum SelfTest {
         st2.setDailyMode(true)
         check("daily suspends rotation", st2.settings.dailyMode && !st2.isRunning)
         check("daily fetch+apply", st2.dailyInfo != nil && st2.currentURL?.path == dailyImg.path)
+        st2.rescanSync()
+        check("daily auto-joins library", st2.settings.folders.contains(where: { $0.isBuiltin && $0.path == bingCache.standardizedFileURL.path })
+              && st2.images.contains(where: { $0.standardizedFileURL == dailyImg.standardizedFileURL }))
+        let builtinID = st2.settings.folders.first(where: { $0.isBuiltin })!.id
+        check("builtin count owns daily file", st2.folderCounts[builtinID] == 1)
+        st2.removeFolder(builtinID)
+        check("builtin folder not removable", st2.settings.folders.contains(where: { $0.id == builtinID }))
         check("daily schedules midnight", st2.nextDailyChange == BingClient.nextMidnight())
         st2.setDailyMode(false)
         check("exit daily restores rotation", !st2.settings.dailyMode && st2.isRunning)
@@ -247,7 +257,10 @@ func renderPreviews(outDir: String) {
 
     let store = Store(prefix: "papercycle.preview.\(UUID().uuidString)", autostart: false)
     store.applyOverride = { _ in true }
-    let dailyDemo = tmp.appendingPathComponent("bing-daily-demo.jpg")
+    let previewCache = tmp.appendingPathComponent("bingcache")
+    try? FileManager.default.createDirectory(at: previewCache, withIntermediateDirectories: true)
+    store.dailyCacheDir = previewCache
+    let dailyDemo = previewCache.appendingPathComponent("bing-daily-demo.jpg")
     _ = DemoArt.writeImage(to: dailyDemo, width: 1920, height: 1080, seed: 9)
     store.dailyProvider = { m, _, _, comp in
         comp(DailyInfo(date: Store.todayString(), title: "山脊之上的晨光", copyright: "© Demo/Getty Images",
@@ -457,6 +470,13 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
     check("toggle flips setting", store.settings.allScreens == !allBefore)
     _ = js("__tap('input[data-toggle=\"allScreens\"]')")
     spin(0.3)
+    // 真实用户点的是开关轨道（label/i），不是隐藏 input
+    let trackBefore = store.settings.allScreens
+    _ = js("__tap('[data-switch=\"allScreens\"] i')")
+    spin(0.4)
+    check("switch track click flips setting", store.settings.allScreens == !trackBefore)
+    _ = js("__tap('[data-switch=\"allScreens\"] i')")
+    spin(0.3)
 
     _ = js("__tap('[data-tab=\"settings\"]')")
     spin(0.3)
@@ -489,13 +509,25 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
     _ = js("__tap('[data-tab=\"settings\"]')")
     spin(0.3)
     let runningBeforeDaily = store.isRunning
-    _ = js("__tap('input[data-toggle=\"dailyMode\"]')")
+    _ = js("__tap('[data-switch=\"dailyMode\"] i')")
     spin(0.8)
     check("daily mode suspends rotation", store.settings.dailyMode && !store.isRunning)
     check("daily provider applied", store.dailyInfo != nil && store.currentURL?.path == store.dailyInfo?.path)
+    check("daily image in gallery", store.images.contains(where: { $0.standardizedFileURL.path == URL(fileURLWithPath: store.dailyInfo!.path).standardizedFileURL.path }))
     _ = js("__tap('[data-tab=\"wallpaper\"]')")
     spin(0.3)
     check("daily UI renders", jsTrue("document.getElementById('tabbody').innerHTML.includes('Bing 每日')"))
+    // 轨道再点一次 = 关闭（验证不会自己弹回）
+    _ = js("__tap('[data-tab=\"settings\"]')")
+    spin(0.3)
+    _ = js("__tap('[data-switch=\"dailyMode\"] i')")
+    spin(0.6)
+    check("daily track toggle off sticks", !store.settings.dailyMode)
+    _ = js("__tap('[data-switch=\"dailyMode\"] i')")
+    spin(0.8)
+    check("daily track toggle on sticks", store.settings.dailyMode)
+    _ = js("__tap('[data-tab=\"wallpaper\"]')")
+    spin(0.3)
     _ = js("__tap('[data-daily-off]')")
     spin(0.5)
     check("exit daily restores rotation", !store.settings.dailyMode && store.isRunning == runningBeforeDaily)
