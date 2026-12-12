@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperCycle</title>
+<style>
+:root{
+  --ink:#0A0F1E; --surface:#121A30; --surface2:#1B2542; --line:rgba(255,255,255,.08);
+  --text:#F2F5FA; --muted:#8E9AB8; --blue:#4D7CFE; --teal:#2FE6C8;
+  --magenta:#FF4D8D; --amber:#FFB347; --green:#3DDC97;
+  --accent:linear-gradient(135deg,var(--blue),var(--teal));
+  --warm:linear-gradient(135deg,var(--magenta),#FF7A59);
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none}
+html,body{height:100%}
+body{
+  font:13px/1.45 -apple-system,"SF Pro Text","PingFang SC",sans-serif;
+  color:var(--text); background:var(--ink); overflow:hidden;
+}
+body.window{overflow:auto}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:rgba(255,255,255,.03)}
+::-webkit-scrollbar-thumb{background:var(--surface2);border-radius:6px;border:2px solid var(--ink)}
+::-webkit-scrollbar-thumb:hover{background:#2A3A66}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+img{display:block}
+.bg{position:fixed;inset:0;z-index:-1;
+  background:
+    radial-gradient(620px 420px at 8% -6%, rgba(77,124,254,.18), transparent 70%),
+    radial-gradient(560px 420px at 100% 104%, rgba(47,230,200,.12), transparent 70%),
+    linear-gradient(180deg,#0C1428,#0A0F1E 55%,#0B1226);}
+/* ---------- 通用组件 ---------- */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;
+  padding:16px;box-shadow:0 8px 22px rgba(0,0,0,.35)}
+.sec-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.sec-ico{width:26px;height:26px;border-radius:8px;background:var(--surface2);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.sec-ico svg{width:13px;height:13px;fill:none;stroke:var(--teal);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.sec-title{font-size:14px;font-weight:700}
+.sec-sub{font-size:11px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:999px;
+  padding:8px 15px;font-size:12.5px;font-weight:600;transition:transform .12s,box-shadow .12s,background .12s}
+.btn:active{transform:scale(.96)}
+.btn svg{width:12px;height:12px;fill:currentColor}
+.btn-primary{background:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(77,124,254,.45)}
+.btn-primary:hover{box-shadow:0 6px 18px rgba(47,230,200,.5)}
+.btn-ghost{background:rgba(27,37,66,.6);border:1px solid rgba(242,245,250,.28)}
+.btn-ghost:hover{background:var(--surface2)}
+.btn-ghost.amber{color:var(--amber);border-color:rgba(255,179,71,.4)}
+.btn-ghost.green{color:var(--green);border-color:rgba(61,220,151,.4)}
+.btn-ghost.magenta{color:var(--magenta);border-color:rgba(255,77,141,.4)}
+.btn-sm{padding:6px 11px;font-size:11.5px}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.chip{padding:6px 12px;border-radius:999px;font-size:12px;color:var(--muted);
+  background:rgba(27,37,66,.55);border:1px solid var(--line);transition:all .12s}
+.chip:hover{color:var(--text)}
+.chip.on{background:var(--accent);color:#fff;font-weight:700;border-color:transparent}
+.seg{display:flex;background:rgba(27,37,66,.6);border:1px solid var(--line);border-radius:9px;padding:3px;gap:3px}
+.seg button{flex:1;padding:5px 8px;border-radius:7px;font-size:12px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:rgba(77,124,254,.32);color:#fff;font-weight:700;box-shadow:inset 0 0 0 1px rgba(77,124,254,.6)}
+.switch{position:relative;width:34px;height:20px;flex:none;cursor:pointer}
+.switch input{display:none}
+.switch i{position:absolute;inset:0;border-radius:999px;background:var(--surface2);
+  border:1px solid var(--line);transition:background .15s}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+  background:var(--muted);transition:transform .15s,background .15s}
+.switch input:checked + i{background:rgba(47,230,200,.35);border-color:rgba(47,230,200,.6)}
+.switch input:checked + i::after{transform:translateX(14px);background:var(--teal)}
+.dot{width:7px;height:7px;border-radius:50%;flex:none;animation:pulse 1.6s ease-in-out infinite}
+.dot.green{background:var(--green);box-shadow:0 0 8px var(--green)}
+.dot.amber{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+.dot.teal{background:var(--teal);box-shadow:0 0 8px var(--teal)}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.3)}}
+.badge{font:700 10.5px var(--mono);color:var(--teal);background:rgba(47,230,200,.14);
+  padding:3px 8px;border-radius:999px}
+.thumb{position:relative;border-radius:10px;overflow:hidden;background:var(--surface2);
+  border:1px solid var(--line);cursor:pointer;transition:transform .14s,box-shadow .14s}
+.thumb:hover{transform:translateY(-2px) scale(1.03);box-shadow:0 6px 16px rgba(0,0,0,.5);z-index:2}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb.cur{border:2px solid var(--teal);box-shadow:0 0 12px rgba(47,230,200,.45)}
+.thumb .cur-tag{position:absolute;top:4px;right:4px;background:var(--teal);color:#04121C;
+  font-size:9px;font-weight:800;padding:2px 6px;border-radius:999px}
+.err{display:flex;gap:8px;align-items:center;background:rgba(255,179,71,.14);
+  border:1px solid rgba(255,179,71,.4);border-radius:10px;padding:9px 10px;font-size:11.5px;margin-bottom:12px}
+.err svg{width:13px;height:13px;fill:var(--amber);flex:none}
+.err button{margin-left:auto;color:var(--muted);font-size:11px}
+.spin{animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes rise{from{transform:translateY(8px)}to{transform:none}}
+.rise{animation:rise .22s ease-out}
+/* ---------- 弹层 ---------- */
+body.popover #app{width:380px;height:620px;display:flex;flex-direction:column;overflow:hidden}
+.p-head{display:flex;align-items:center;gap:10px;padding:12px 16px;flex:none}
+.logo{width:30px;height:30px;border-radius:9px;background:var(--accent);flex:none;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(77,124,254,.5)}
+.logo svg{width:15px;height:15px;fill:#fff}
+.p-title{font-size:14px;font-weight:800}
+.p-status{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--muted)}
+.p-actions{margin-left:auto;display:flex;gap:10px}
+.p-actions button{color:var(--muted);padding:4px}
+.p-actions button:hover{color:var(--text)}
+.p-actions svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{display:flex;gap:4px;margin:0 16px 10px;padding:4px;background:rgba(27,37,66,.6);border-radius:11px;flex:none}
+.tabs button{flex:1;padding:6px 0;border-radius:8px;font-size:12.5px;color:var(--muted)}
+.tabs button.on{background:rgba(77,124,254,.3);color:#fff;font-weight:700;box-shadow:inset 0 0 0 1px rgba(77,124,254,.6)}
+.p-main{flex:1;min-height:0;overflow-y:auto;padding:0 16px 12px;border-top:1px solid var(--line)}
+.p-main::-webkit-scrollbar{width:8px}
+.p-foot{display:flex;align-items:center;border-top:1px solid var(--line);padding:10px 16px;
+  font-size:11px;color:var(--muted);flex:none}
+.p-foot button{margin-left:auto;color:var(--magenta);font-size:12px;font-weight:600}
+.preview{position:relative;height:176px;border-radius:14px;overflow:hidden;border:1px solid var(--line);margin-top:12px}
+.preview img{width:100%;height:100%;object-fit:cover}
+.preview .shade{position:absolute;inset:0;background:linear-gradient(180deg,transparent 45%,rgba(0,0,0,.78))}
+.preview .meta{position:absolute;left:10px;bottom:8px;right:10px}
+.preview .meta b{display:block;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.preview .meta span{font-size:10px;color:rgba(255,255,255,.65)}
+.count-row{display:flex;align-items:center;gap:12px;margin:12px 0}
+.count-num{font:700 26px var(--mono);letter-spacing:.5px}
+.count-lbl{font-size:10.5px;color:var(--muted)}
+.ring{transform:rotate(-90deg)}
+.ring .track{stroke:var(--surface2)}
+.ring .bar{stroke:url(#ringgrad);stroke-linecap:round;transition:stroke-dashoffset .5s linear}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.row .sp{flex:1}
+.hist{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.hist::-webkit-scrollbar{height:6px}
+.hist::-webkit-scrollbar-track{background:transparent}
+.hist .thumb{width:56px;height:40px;flex:none;border-radius:8px}
+.lbl{font-size:10.5px;font-weight:700;color:var(--muted);margin:10px 0 6px}
+.empty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:56px 24px;text-align:center}
+.empty svg{width:44px;height:44px;color:var(--teal)}
+.empty b{font-size:15px}
+.empty p{font-size:11.5px;color:var(--muted)}
+.frow{display:flex;align-items:center;gap:9px;background:rgba(27,37,66,.5);border-radius:10px;padding:9px;margin-bottom:6px}
+.frow svg.fi{width:14px;height:14px;fill:var(--blue);flex:none}
+.frow .fn{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frow .fp{font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+.frow .grow{flex:1;min-width:0}
+.frow .del{color:rgba(255,77,141,.85);padding:3px}
+.frow .del svg{width:11px;height:11px;fill:currentColor}
+.mini-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.mini-grid .thumb{height:58px;border-radius:8px}
+.set-block{margin-bottom:14px}
+.set-block > .lbl{margin-top:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.stepper{display:flex;align-items:center;gap:6px}
+.stepper button{width:22px;height:22px;border-radius:7px;background:var(--surface2);border:1px solid var(--line);
+  color:var(--text);font-size:13px;line-height:1}
+.stepper button:hover{background:#243258}
+.stepper .val{font:700 12px var(--mono);width:34px;text-align:center}
+select{background:var(--surface2);color:var(--text);border:1px solid var(--line);border-radius:8px;
+  padding:4px 6px;font:inherit;font-size:12px;outline:none}
+.trow{display:flex;align-items:center;gap:10px;padding:5px 0}
+.trow svg{width:13px;height:13px;fill:none;stroke:var(--teal);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.trow .tt{font-size:12.5px;font-weight:500}
+.trow .tc{font-size:10.5px;color:var(--muted)}
+.trow .grow{flex:1}
+/* ---------- 独立窗口 ---------- */
+body.window #app{max-width:980px;margin:0 auto;padding:22px;display:flex;flex-direction:column;gap:16px}
+.hero{display:flex;gap:18px}
+.hero .preview{width:320px;height:200px;flex:none;margin:0}
+.hero .right{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
+.brand{display:flex;align-items:center;gap:10px}
+.brand .logo{width:38px;height:38px;border-radius:11px}
+.brand .logo svg{width:18px;height:18px}
+.brand h1{font-size:19px;font-weight:800}
+.brand p{font-size:11px;color:var(--muted)}
+.pill{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;
+  padding:5px 10px;border-radius:999px}
+.pill.green{color:var(--green);background:rgba(61,220,151,.12)}
+.pill.amber{color:var(--amber);background:rgba(255,179,71,.12)}
+.pill.teal{color:var(--teal);background:rgba(47,230,200,.12)}
+.hero-count{display:flex;align-items:center;gap:14px}
+.hero-count .count-num{font-size:34px}
+.stats{margin-left:auto;display:flex;flex-direction:column;gap:3px;align-items:flex-end}
+.stats div{display:flex;gap:6px;font-size:10.5px;color:var(--muted)}
+.stats b{font:700 11.5px var(--mono);color:var(--teal)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+.grid .thumb{height:74px}
+.frow-big{padding:11px;border-radius:11px;border:1px solid var(--line);margin-bottom:8px}
+.frow-big .fn{font-size:13px}
+.frow-big .fp{font-size:10.5px}
+.drop{border:1.2px dashed var(--line);border-radius:12px;padding:30px;text-align:center;color:var(--muted)}
+.drop svg{width:30px;height:30px;fill:none;stroke:var(--teal);stroke-width:1.6;margin-bottom:8px}
+.drop p{font-size:12.5px}
+.drop span{font-size:11px;opacity:.7}
+.two-col{display:grid;grid-template-columns:1fr 1fr;column-gap:20px}
+.swatches{display:flex;gap:6px}
+.swatches button{width:20px;height:20px;border-radius:50%;border:2px solid var(--line)}
+.swatches button.on{border-color:var(--teal)}
+.bl-chips{display:flex;flex-wrap:wrap;gap:6px}
+.bl-chips button{display:flex;align-items:center;gap:5px;color:var(--magenta);font-size:11px;
+  background:rgba(255,77,141,.12);border:1px solid rgba(255,77,141,.35);border-radius:999px;padding:5px 10px}
+.bl-chips button:hover{background:rgba(255,77,141,.22)}
+.foot{display:flex;font-size:10.5px;color:rgba(142,154,184,.8)}
+.foot span:last-child{margin-left:auto}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);opacity:0;
+  background:var(--surface2);border:1px solid rgba(47,230,200,.5);color:var(--text);
+  padding:9px 16px;border-radius:999px;font-size:12px;pointer-events:none;transition:all .25s;z-index:50;
+  box-shadow:0 8px 24px rgba(0,0,0,.5)}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#ctx{position:fixed;display:none;z-index:60;background:var(--surface2);border:1px solid var(--line);
+  border-radius:10px;padding:5px;box-shadow:0 10px 30px rgba(0,0,0,.6);min-width:150px}
+#ctx button{display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:7px 10px;
+  border-radius:7px;font-size:12px}
+#ctx button:hover{background:rgba(77,124,254,.25)}
+#ctx button.danger{color:var(--magenta)}
+.date-tag{position:absolute;top:8px;left:8px;background:rgba(10,15,30,.72);border:1px solid rgba(47,230,200,.5);
+  color:var(--teal);font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;backdrop-filter:blur(4px)}
+.daily-flex{display:flex;gap:16px}
+.daily-preview{width:260px;height:160px;flex:none;margin:0}
+.daily-right{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+.daily-status{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+.hidden{display:none!important}
+</style>
+</head>
+<body class="popover">
+<svg width="0" height="0" style="position:absolute"><defs>
+  <linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#4D7CFE"/><stop offset="1" stop-color="#2FE6C8"/>
+  </linearGradient>
+</defs></svg>
+<div class="bg"></div>
+<div id="app"></div>
+<div id="toast"></div>
+<div id="ctx"></div>
+<script>
+"use strict";
+window.__err = "";
+window.addEventListener("error", e => { window.__err += e.message + " @" + e.lineno + "; "; });
+let S = null;                 // 最新状态
+let tab = "wallpaper";        // 弹层页签
+let galleryLimit = 400;
+const sig = {};               // 分区渲染签名
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const send = (cmd, arg) => window.webkit.messageHandlers.pc.postMessage({cmd, arg});
+const thumbURL = (p, s) => "pcimg://thumb/" + encodeURIComponent(p) + "?s=" + s;
+const baseName = p => p.split("/").pop();
+const dirName = p => { const a = p.split("/"); return a[a.length-2] || ""; };
+const fmt = t => { t = Math.max(0, Math.round(t));
+  const h = Math.floor(t/3600), m = Math.floor(t%3600/60), s = t%60;
+  const pad = n => String(n).padStart(2,"0");
+  return h > 0 ? h + ":" + pad(m) + ":" + pad(s) : pad(m) + ":" + pad(s); };
+
+const ICON = {
+  photo:'<svg viewBox="0 0 24 24"><path d="M4 5h13v11H4z M8 19h12V8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9" r="1.6"/><path d="M5 14l4-4 3 3 3-3 2 2v3H5z"/></svg>',
+  refresh:'<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>',
+  window:'<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>',
+  play:'<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+  pause:'<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+  next:'<svg viewBox="0 0 24 24"><path d="M4 4l10 8-10 8zM16 4h4v16h-4z"/></svg>',
+  prev:'<svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>',
+  ban:'<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  folder:'<svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>',
+  trash:'<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  grid:'<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>',
+  timer:'<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 9v4l3 2M9 2h6" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  switch:'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>',
+  warn:'<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z M12 10v5M12 18v.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
+  back:'<svg viewBox="0 0 24 24"><path d="M9 14l-4-4 4-4M5 10h9a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
+};
+const PRESETS = [["1 分钟",1,"minutes"],["5 分钟",5,"minutes"],["15 分钟",15,"minutes"],["30 分钟",30,"minutes"],["1 小时",1,"hours"],["6 小时",6,"hours"],["1 天",1,"days"]];
+const UNITS = [["seconds","秒"],["minutes","分钟"],["hours","小时"],["days","天"]];
+const FILLS = [["fill","填满裁切"],["fit","完整留边"],["center","居中"],["stretch","拉伸"]];
+const MINRES = [["none","不限制"],["hd","≥ 1080p"],["qhd","≥ 2K"],["uhd","≥ 4K"],["screen","≥ 屏幕"]];
+const SWATCHES = [0x0A0F1E,0x000000,0x1B2542,0xF2F5FA,0x2A1E3F,0x123328];
+const hexcss = v => "#" + v.toString(16).padStart(6,"0");
+
+function ringSVG(size, progress){
+  const r = (size-8)/2, c = 2*Math.PI*r;
+  return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+    <circle class="track" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="4"/>
+    <circle class="bar" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="4"
+      stroke-dasharray="${c}" stroke-dashoffset="${c*(1-Math.max(0.001,progress))}"/></svg>`;
+}
+function cdText(){ return (S.dailyMode || S.running || S.armed) ? fmt(S.remaining) : "--:--"; }
+function cdLabel(){
+  if(S.dailyMode) return S.mode === "popover" ? "下一张每日壁纸" : "距下一张每日壁纸";
+  if(S.running) return S.mode === "popover" ? "下一张" : "距下一张";
+  if(S.armed) return S.mode === "popover" ? "已暂停 · 剩余冻结" : "已暂停 · 剩余时间冻结";
+  return S.mode === "popover" ? "已暂停" : "轮换已暂停";
+}
+function statusClass(){ return S.dailyMode ? "teal" : (S.running ? "green" : "amber"); }
+function patchRunning(){
+  document.querySelectorAll(".dot").forEach(d => { d.className = "dot " + statusClass(); });
+  const st = $("#stText"); if(st) st.textContent = S.statusText;
+  const pill = $("#pill"); if(pill) pill.className = "pill " + statusClass();
+  const btn = $("#btnRun");
+  if(btn){
+    btn.className = "btn btn-ghost " + (S.running ? "amber" : "green");
+    btn.innerHTML = (S.running ? ICON.pause : ICON.play) + (S.running ? "暂停" : "继续");
+  }
+  document.querySelectorAll("[data-cdlbl]").forEach(l => { l.textContent = cdLabel(); });
+  document.querySelectorAll("[data-cd]").forEach(c => { c.textContent = cdText(); });
+}
+function errHTML(){
+  return S.error ? `<div class="err">${ICON.warn}<span>${esc(S.error)}</span><button data-cmd="dismissError">✕</button></div>` : "";
+}
+function previewHTML(cls){
+  if(!S.current) return `<div class="preview ${cls}" style="display:flex;align-items:center;justify-content:center;background:var(--surface2)">
+    <div style="text-align:center;color:var(--muted)">${ICON.photo}<div style="font-size:12px;margin-top:6px">还没有壁纸</div></div></div>`;
+  return `<div class="preview ${cls}"><img src="${thumbURL(S.current, cls==="big"?900:760)}" alt="">
+    <div class="shade"></div><div class="meta"><b>${esc(S.currentName)}</b><span>${esc(S.currentDir)}</span></div></div>`;
+}
+function actionsInner(){
+  return `<button class="btn btn-primary" data-cmd="next" ${S.total?"":"disabled"}>${ICON.next}立即更换</button>
+    <button class="btn btn-ghost ${S.running?"amber":"green"}" id="btnRun" data-cmd="toggleRun">${S.running?ICON.pause:ICON.play}${S.running?"暂停":"继续"}</button>`;
+}
+function actionsHTML(){
+  return `<div class="row">${actionsInner()}<span class="sp"></span></div>`;
+}
+function quickHTML(){
+  if(!S.current) return "";
+  return `<div class="row">
+    <button class="btn btn-ghost btn-sm" data-cmd="prev" ${S.canPrev?"":"disabled"}>${ICON.prev}上一张</button>
+    <button class="btn btn-ghost btn-sm magenta" data-cmd="blacklist">${ICON.ban}拉黑</button>
+    <button class="btn btn-ghost btn-sm" data-cmd="reveal" data-arg="${esc(S.current)}">${ICON.folder}Finder</button>
+    <span class="sp"></span></div>`;
+}
+function histHTML(){
+  if(S.history.length < 2) return "";
+  return `<div class="lbl">最近更换</div><div class="hist">${S.history.map(p =>
+    `<div class="thumb ${p===S.current?"cur":""}" data-cmd="set" data-arg="${esc(p)}" title="${esc(baseName(p))}">
+      <img loading="lazy" src="${thumbURL(p,140)}" alt=""></div>`).join("")}</div>`;
+}
+function dailyPreviewHTML(cls){
+  const d = S.daily;
+  return `<div class="preview ${cls}"><img src="${thumbURL(d.path, cls==="big"?900:760)}" alt="">
+    <div class="shade"></div><span class="date-tag">Bing 每日 · ${esc(d.date)}</span>
+    <div class="meta"><b>${esc(d.title || baseName(d.path))}</b><span>${esc(d.copyright)}</span></div></div>`;
+}
+function dailyActionsHTML(){
+  return `<div class="row">
+    <button class="btn btn-primary" data-cmd="dailyFetchNow">${ICON.refresh}立即取图应用</button>
+    <button class="btn btn-ghost" data-daily-off="1">${ICON.switch}退出每日模式</button>
+    <span class="sp"></span></div>`;
+}
+function dailyQuickHTML(){
+  return `<div class="row">
+    <button class="btn btn-ghost btn-sm" data-cmd="prev" ${S.canPrev?"":"disabled"}>${ICON.prev}上一张</button>
+    <button class="btn btn-ghost btn-sm" data-cmd="dailyReveal">${ICON.folder}缓存目录</button>
+    ${S.current?`<button class="btn btn-ghost btn-sm" data-cmd="reveal" data-arg="${esc(S.current)}">${ICON.photo}原图</button>`:""}
+    <span class="sp"></span></div>`;
+}
+function dailyHistHTML(){
+  if(!S.dailyHistory || S.dailyHistory.length < 2) return "";
+  return `<div class="lbl">往期每日壁纸</div><div class="hist">${S.dailyHistory.map(o =>
+    `<div class="thumb ${o.path===S.current?"cur":""}" data-cmd="dailySet" data-arg="${esc(o.path)}" title="${esc(o.date)} · ${esc(o.title)}">
+      <img loading="lazy" src="${thumbURL(o.path,140)}" alt=""></div>`).join("")}</div>`;
+}
+function dailyToggleRow(caption){
+  return `<div class="trow">${ICON.window}
+    <div class="grow"><div class="tt">每日模式</div><div class="tc">${caption}</div></div>
+    <label class="switch"><input type="checkbox" data-toggle="dailyMode" ${S.dailyMode?"checked":""}><i></i></label></div>`;
+}
+function dailySelectsHTML(){
+  return `<div class="row" style="margin:0">
+    <span class="count-lbl">市场</span>
+    <select data-set="dailyMarket">${(S.markets||[]).map(m => `<option value="${m}" ${S.settings.dailyMarket===m?"selected":""}>${m}</option>`).join("")}</select>
+    <span class="count-lbl">分辨率</span>
+    <select data-set="dailyResolution">
+      <option value="uhd" ${S.settings.dailyResolution==="uhd"?"selected":""}>4K UHD</option>
+      <option value="1080" ${S.settings.dailyResolution==="1080"?"selected":""}>1920×1080</option>
+      <option value="screen" ${S.settings.dailyResolution==="screen"?"selected":""}>跟随屏幕</option>
+    </select><span class="sp"></span></div>`;
+}
+function foldersHTML(big){
+  if(!S.folders.length) return `<div class="drop">${ICON.folder}<p>点击「添加文件夹」开始</p>
+    <span>支持 PNG · JPG · HEIC · WebP · TIFF · GIF · BMP · AVIF，含子文件夹</span></div>`;
+  return S.folders.map(f => `<div class="frow ${big?"frow-big":""}">
+    <svg class="fi" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>
+    <div class="grow"><div class="fn">${esc(f.name)}</div><div class="fp">${esc(f.path)}</div></div>
+    <span class="badge">${f.count}</span>
+    <label class="switch"><input type="checkbox" data-folder="${f.id}" ${f.enabled?"checked":""}><i></i></label>
+    <button class="del" data-cmd="removeFolder" data-arg="${f.id}" title="移除">${ICON.trash}</button></div>`).join("");
+}
+function chipsHTML(){
+  return `<div class="chips">${PRESETS.map(p =>
+    `<button class="chip ${S.settings.intervalValue===p[1]&&S.settings.intervalUnit===p[2]?"on":""}"
+      data-preset="${p[1]}|${p[2]}">${p[0]}</button>`).join("")}</div>`;
+}
+function customHTML(){
+  return `<div class="row" style="margin-top:8px">
+    <span class="count-lbl">自定义</span>
+    <span class="stepper"><button data-step="-1">−</button><span class="val">${S.settings.intervalValue}</span><button data-step="1">＋</button></span>
+    <select data-set="intervalUnit">${UNITS.map(u => `<option value="${u[0]}" ${S.settings.intervalUnit===u[0]?"selected":""}>${u[1]}</option>`).join("")}</select>
+    <span class="sp"></span></div>`;
+}
+function segHTML(key, opts){
+  return `<div class="seg">${opts.map(o =>
+    `<button class="${S.settings[key]===o[0]?"on":""}" data-set="${key}" data-val="${o[0]}">${o[1]}</button>`).join("")}</div>`;
+}
+function togglesHTML(){
+  const T = [
+    ["allScreens","display","所有显示器","关闭则仅主显示器"],
+    ["launchAtLogin","power","登录时启动","SMAppService 登录项"],
+    ["startOnLaunch","play","启动时自动开始",""],
+    ["changeOnStart","refresh","开始时立即换一张",""],
+    ["showCountdown","timer","菜单栏显示倒计时",""],
+    ["pauseWhileMirroring","window","投屏时自动暂缓","镜像/共享屏幕时不换壁纸"]
+  ];
+  return T.map(t => `<div class="trow">${ICON[t[1]]||ICON.switch}
+    <div class="grow"><div class="tt">${t[2]}</div>${t[3]?`<div class="tc">${t[3]}</div>`:""}</div>
+    <label class="switch"><input type="checkbox" data-toggle="${t[0]}" ${t[0]==="launchAtLogin"?(S.settings.launchAtLogin?"checked":""):(S.settings[t[0]]?"checked":"")}><i></i></label></div>`).join("");
+}
+function galleryHTML(limit, mini){
+  const list = S.images.slice(0, limit);
+  if(!S.total) return `<div class="drop">${ICON.grid}<p>扫描到图片后会显示在这里</p></div>`;
+  const cells = list.map(o => `<div class="thumb ${o.p===S.current?"cur":""}" data-cmd="set" data-arg="${esc(o.p)}"
+      data-ctx="${esc(o.p)}" title="${esc(o.n)}"><img loading="lazy" src="${thumbURL(o.p, mini?180:240)}" alt="">
+      ${o.p===S.current?'<span class="cur-tag">当前</span>':""}</div>`).join("");
+  let more = "";
+  if(!mini && S.total > limit) more = `<div class="row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-more="1">再加载 400 张（共 ${S.total} 张）</button></div>`;
+  return `<div class="${mini?"mini-grid":"grid"}">${cells}</div>${more}`;
+}
+/* ---------- 弹层渲染 ---------- */
+function renderPopover(){
+  const app = $("#app");
+  app.innerHTML = `
+  <div class="p-head">
+    <div class="logo">${ICON.photo}</div>
+    <div><div class="p-title">PaperCycle</div>
+      <div class="p-status"><span class="dot ${statusClass()}"></span><span id="stText">${esc(S.statusText)}</span></div></div>
+    <div class="p-actions">
+      <button data-cmd="rescan" title="重新扫描" class="${S.scanning?"spin":""}">${ICON.refresh}</button>
+      <button data-cmd="openWindow" title="打开独立窗口">${ICON.window}</button>
+    </div>
+  </div>
+  <div class="tabs">${[["wallpaper","壁纸"],["library","图库"],["settings","设置"]].map(t =>
+    `<button class="${tab===t[0]?"on":""}" data-tab="${t[0]}">${t[1]}</button>`).join("")}</div>
+  <div class="p-main"><div id="tabbody"></div></div>
+  <div class="p-foot"><span>${S.total} 张 · ${esc(S.intervalLabel)}</span><button data-cmd="quit">退出</button></div>`;
+  renderTab();
+}
+function renderTab(){
+  const el = $("#tabbody"); if(!el) return;
+  if(tab === "wallpaper"){
+    el.innerHTML = errHTML() + (S.dailyMode && S.daily && S.daily.path ? dailyPreviewHTML("") +
+      `<div class="count-row">${ringSVG(46, S.progress)}
+        <div><div class="count-lbl" data-cdlbl="1">${cdLabel()}</div>
+        <div class="count-num" data-cd="1">${cdText()}</div></div><span class="sp"></span></div>` +
+      dailyActionsHTML() + dailyQuickHTML() + dailyHistHTML()
+      : (S.current ?
+      previewHTML("") +
+      `<div class="count-row">${ringSVG(46, S.progress)}
+        <div><div class="count-lbl" data-cdlbl="1">${cdLabel()}</div>
+        <div class="count-num" data-cd="1">${cdText()}</div></div><span class="sp"></span></div>` +
+      actionsHTML() + quickHTML() + histHTML()
+      : `<div class="empty">${ICON.photo}<b>图库还是空的</b>
+         <p>添加一个图片文件夹，PaperCycle 会按你设定的节奏自动轮换桌面壁纸。</p>
+         <button class="btn btn-primary" data-cmd="addFolder">${ICON.plus}添加文件夹</button></div>`));
+  } else if(tab === "library"){
+    el.innerHTML = errHTML() +
+      `<div class="row" style="margin-top:12px"><span class="sec-title" style="font-size:12.5px">图片源</span><span class="sp"></span>
+       <button class="btn btn-primary btn-sm" data-cmd="addFolder">${ICON.plus}添加</button></div>` +
+      foldersHTML(false) +
+      (S.total ? `<div class="lbl">图库预览 · 点击立即设为壁纸</div>` + galleryHTML(16, true) +
+        (S.total > 16 ? `<div class="row" style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-cmd="openWindow">${ICON.grid}在窗口中查看全部 ${S.total} 张</button></div>` : "") : "") +
+      (S.scanning ? `<div class="lbl spin-wrap">正在扫描…</div>` : "");
+  } else {
+    el.innerHTML = errHTML() + `<div style="margin-top:12px">
+      <div class="set-block"><div class="lbl">Bing 每日壁纸</div>
+        ${dailyToggleRow("每天 00:00 自动取 Bing 每日图并更换")}
+        ${dailySelectsHTML()}
+        <div class="row" style="margin-top:6px"><button class="btn btn-ghost btn-sm" data-cmd="dailyFetchNow">${ICON.refresh}立即取图</button>
+        ${S.dailyError?`<span class="count-lbl" style="color:var(--amber)">${esc(S.dailyError)}</span>`:""}</div></div>
+      <div class="set-block"><div class="lbl">切换间隔</div>${chipsHTML()}${customHTML()}</div>
+      <div class="set-block"><div class="lbl">顺序</div>${segHTML("order",[["shuffle","随机"],["sequential","顺序"]])}</div>
+      <div class="set-block"><div class="lbl">填充方式</div>${segHTML("fillMode",FILLS)}</div>
+      <div class="set-block">${togglesHTML()}</div>
+      <div class="set-block"><div class="lbl">最低分辨率</div>
+        <select data-set="minResolution" style="width:100%">${MINRES.map(r => `<option value="${r[0]}" ${S.settings.minResolution===r[0]?"selected":""}>${r[1]}</option>`).join("")}</select></div>
+      <button class="btn btn-ghost" data-cmd="openWindow">${ICON.window}打开完整设置窗口</button></div>`;
+  }
+}
+/* ---------- 窗口渲染 ---------- */
+function renderWindow(){
+  $("#app").innerHTML = `
+  ${errHTML()}
+  <div class="card hero">
+    ${previewHTML("big")}
+    <div class="right">
+      <div class="brand"><div class="logo">${ICON.photo}</div>
+        <div><h1>PaperCycle</h1><p>macOS 菜单栏壁纸轮换</p></div>
+        <span class="pill ${statusClass()}" id="pill"><span class="dot ${statusClass()}"></span><span id="stText">${esc(S.statusText)}</span></span></div>
+      <div class="hero-count">${ringSVG(56, S.progress)}
+        <div><div class="count-lbl" data-cdlbl="1">${cdLabel()}</div>
+          <div class="count-num" data-cd="1">${cdText()}</div></div>
+        <div class="stats"><div>图库<b>${S.total} 张</b></div><div>今日更换<b>${S.changesToday} 次</b></div><div>节奏<b>${esc(S.intervalLabel)}</b></div></div></div>
+      <div class="row" style="margin:0">${actionsInner()}
+        <button class="btn btn-ghost" data-cmd="prev" ${S.canPrev?"":"disabled"}>${ICON.prev}上一张</button>
+        ${S.current?`<button class="btn btn-ghost magenta" data-cmd="blacklist">${ICON.ban}拉黑</button>
+        <button class="btn btn-ghost" data-cmd="reveal" data-arg="${esc(S.current)}">${ICON.folder}Finder</button>`:""}
+      </div>
+    </div>
+  </div>
+  <div class="card"><div class="sec-head"><span class="sec-ico">${ICON.window}</span>
+    <div><div class="sec-title">Bing 每日壁纸</div><div class="sec-sub">无需 Bing 客户端 · 每天 00:00 自动取图更换 · 唤醒补取</div></div>
+    <span class="sp" style="flex:1"></span>
+    <button class="btn btn-ghost btn-sm" data-cmd="dailyReveal">${ICON.folder}缓存目录</button>
+    <button class="btn btn-primary btn-sm" data-cmd="dailyFetchNow">${ICON.refresh}立即取图应用</button></div>
+    <div class="daily-flex">
+      ${S.daily && S.daily.path ? dailyPreviewHTML("daily-preview") :
+        `<div class="preview daily-preview" style="display:flex;align-items:center;justify-content:center;background:var(--surface2)">
+          <div style="text-align:center;color:var(--muted);padding:0 14px">${ICON.window}
+          <div style="font-size:11.5px;margin-top:6px">开启每日模式后，这里显示今天的 Bing 每日图</div></div></div>`}
+      <div class="daily-right">
+        ${dailyToggleRow("开启后挂起普通轮换；关闭即恢复原来的轮换状态")}
+        ${dailySelectsHTML()}
+        <div class="daily-status">
+          ${S.dailyFetching ? '<span class="badge spin">取图中</span>' :
+            (S.dailyError ? `<span style="color:var(--amber)">${esc(S.dailyError)}</span>` :
+             (S.daily ? `<span class="badge">已更新 · ${esc(S.daily.date)}</span>` : '<span>尚未取图</span>'))}
+          ${S.dailyMode ? `<span>下次更换：明日 00:00 · 剩余 <b data-cd="1" style="font:700 11.5px var(--mono);color:var(--teal)">${cdText()}</b></span>` : ""}
+        </div>
+        ${S.daily && S.daily.copyright ? `<div class="sec-sub" style="line-height:1.5">${esc(S.daily.copyright)}</div>` : ""}
+        ${dailyHistHTML()}
+      </div>
+    </div></div>
+  <div class="card"><div class="sec-head"><span class="sec-ico">${ICON.folder}</span>
+    <div><div class="sec-title">图片文件夹</div><div class="sec-sub">递归扫描 · 支持子文件夹与多种格式</div></div>
+    <span class="sp" style="flex:1"></span>
+    <button class="btn btn-ghost btn-sm ${S.scanning?"spin":""}" data-cmd="rescan" ${S.scanning?"disabled":""}>${ICON.refresh}${S.scanning?"扫描中":"重新扫描"}</button>
+    <button class="btn btn-primary btn-sm" data-cmd="addFolder">${ICON.plus}添加文件夹</button></div>
+    <div id="folders">${foldersHTML(true)}</div></div>
+  <div class="card"><div class="sec-head"><span class="sec-ico">${ICON.timer}</span>
+    <div><div class="sec-title">切换节奏</div><div class="sec-sub">${esc(S.intervalLabel)} · ${S.settings.order==="shuffle"?"随机":"顺序"}</div></div></div>
+    ${chipsHTML()}${customHTML()}
+    <div class="row" style="margin-top:12px"><span class="count-lbl">顺序</span>
+      <span style="width:130px">${segHTML("order",[["shuffle","随机"],["sequential","顺序"]])}</span>
+      <span class="count-lbl">填充方式</span><span style="width:320px">${segHTML("fillMode",FILLS)}</span><span class="sp"></span>
+      <span class="count-lbl">留边底色</span>
+      <span class="swatches">${SWATCHES.map(v => `<button class="${S.settings.fillColorHex===v?"on":""}" data-swatch="${v}" style="background:${hexcss(v)}"></button>`).join("")}</span></div>
+    <div class="row"><span class="count-lbl">最低分辨率</span>
+      <span style="width:420px">${segHTML("minResolution",MINRES)}</span><span class="sp"></span></div></div>
+  <div class="card"><div class="sec-head"><span class="sec-ico">${ICON.switch}</span>
+    <div><div class="sec-title">行为</div><div class="sec-sub">系统集成与自动化</div></div></div>
+    <div class="two-col">${togglesHTML()}</div></div>
+  <div class="card"><div class="sec-head"><span class="sec-ico">${ICON.grid}</span>
+    <div><div class="sec-title">图库</div><div class="sec-sub">${S.total} 张 · 点击立即设为壁纸，右键更多操作</div></div>
+    ${S.scanning?'<span class="badge spin">扫描中</span>':""}</div>
+    <div id="gallery">${galleryHTML(galleryLimit,false)}</div></div>
+  ${S.blacklist.length?`<div class="card"><div class="sec-head"><span class="sec-ico">${ICON.ban}</span>
+    <div><div class="sec-title">黑名单</div><div class="sec-sub">${S.blacklist.length} 张已隐藏 · 点击恢复</div></div></div>
+    <div class="bl-chips">${S.blacklist.map(p => `<button data-cmd="unblacklist" data-arg="${esc(p)}" title="${esc(p)}">${ICON.back}${esc(baseName(p))}</button>`).join("")}</div></div>`:""}
+  <div class="foot"><span>PaperCycle v1.1 · 设置保存在本机 · 菜单栏常驻，无 Dock 图标</span><span>macOS 13+</span></div>`;
+}
+/* ---------- 状态入口 ---------- */
+let lastChanges = -1;
+window.__pcState = function(st){
+  const first = !S;
+  S = st;
+  document.body.className = st.mode;
+  if(first || sig.mode !== st.mode){ sig.mode = st.mode; fullRender(); }
+  else {
+    // 轻量更新：倒计时 / 环 / 状态
+    document.querySelectorAll("[data-cd]").forEach(c => { c.textContent = cdText(); });
+    document.querySelectorAll(".ring .bar").forEach(b => {
+      const c = parseFloat(b.getAttribute("stroke-dasharray"));
+      b.setAttribute("stroke-dashoffset", c * (1 - Math.max(0.001, S.progress)));
+    });
+    const core = JSON.stringify([S.error, S.scanning, S.settings, S.folders, S.total, S.current, S.history, S.blacklist, S.changesToday, tab, S.daily, S.dailyHistory, S.dailyFetching, S.dailyError]);
+    const run = JSON.stringify([S.running, S.statusText, S.armed]);
+    if(sig.core !== core){ fullRender(); }
+    else if(sig.run !== run){ sig.run = run; patchRunning(); }
+  }
+  if(lastChanges >= 0 && S.changesToday > lastChanges && S.currentName){
+    toast(S.dailyMode ? "已更新 Bing 每日壁纸 · " + ((S.daily && S.daily.title) || S.currentName) : "已更换壁纸 · " + S.currentName);
+  }
+  lastChanges = S.changesToday;
+};
+function fullRender(){
+  const pm = document.querySelector(".p-main");
+  const keepPanel = pm ? pm.scrollTop : 0;
+  const keepBody = document.scrollingElement ? document.scrollingElement.scrollTop : 0;
+  if(S.mode === "popover") renderPopover(); else renderWindow();
+  const pm2 = document.querySelector(".p-main");
+  if(pm2) pm2.scrollTop = keepPanel;
+  if(document.scrollingElement) document.scrollingElement.scrollTop = keepBody;
+  sig.core = JSON.stringify([S.error, S.scanning, S.settings, S.folders, S.total, S.current, S.history, S.blacklist, S.changesToday, tab, S.daily, S.dailyHistory, S.dailyFetching, S.dailyError]);
+  sig.run = JSON.stringify([S.running, S.statusText, S.armed]);
+}
+function toast(msg){
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+/* ---------- 事件：pointerdown 记录目标、pointerup 执行 ----------
+   状态回推会重建 DOM；用 down 时记录的目标执行，避免「第一次点击落空」 */
+let pending = null;
+function activate(el){
+  if(!el || !S) return;
+  if(el.dataset.tab){
+    tab = el.dataset.tab; fullRender();
+    const tb = $("#tabbody");
+    if(tb){ tb.classList.remove("rise"); void tb.offsetWidth; tb.classList.add("rise"); }
+    return;
+  }
+  if(el.dataset.preset){ const [v,u] = el.dataset.preset.split("|");
+    send("setting",{key:"intervalValue",value:parseFloat(v)}); send("setting",{key:"intervalUnit",value:u}); return; }
+  if(el.dataset.step){ send("setting",{key:"intervalValue",value:S.settings.intervalValue + parseInt(el.dataset.step,10)}); return; }
+  if(el.dataset.set && el.tagName === "BUTTON"){ send("setting",{key:el.dataset.set,value:el.dataset.val}); return; }
+  if(el.dataset.swatch){ send("setting",{key:"fillColorHex",value:parseInt(el.dataset.swatch,10)}); return; }
+  if(el.dataset.more){ galleryLimit += 400; const g = $("#gallery"); if(g) g.innerHTML = galleryHTML(galleryLimit,false); return; }
+  if(el.dataset.dailyOn){ send("dailyMode", true); return; }
+  if(el.dataset.dailyOff){ send("dailyMode", false); return; }
+  if(el.dataset.toggle){
+    const k = el.dataset.toggle;
+    if(k === "launchAtLogin") send("launchAtLogin", !S.settings.launchAtLogin);
+    else if(k === "dailyMode") send("dailyMode", !S.dailyMode);
+    else send("setting",{key:k,value:!S.settings[k]});
+    return;
+  }
+  if(el.dataset.folder){
+    const f = S.folders.find(x => x.id === el.dataset.folder);
+    send("folderEnabled",{id:el.dataset.folder,on:f ? !f.enabled : true});
+    return;
+  }
+  if(el.dataset.cmd){ send(el.dataset.cmd, el.dataset.arg); return; }
+}
+document.addEventListener("pointerdown", e => {
+  if(!e.target.closest("#ctx")) hideCtx();
+  const el = e.target.closest("[data-cmd],[data-tab],[data-preset],[data-step],[data-set],[data-swatch],[data-more],[data-daily-on],[data-daily-off],input[data-toggle],input[data-folder]");
+  if(el && el.tagName === "INPUT"){ e.preventDefault(); }
+  pending = el ? {el, x: e.clientX, y: e.clientY} : null;
+}, true);
+document.addEventListener("pointerup", e => {
+  if(!pending) return;
+  const p = pending; pending = null;
+  if(Math.abs(e.clientX - p.x) > 8 || Math.abs(e.clientY - p.y) > 8) return;
+  activate(p.el);
+}, true);
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape"){ hideCtx(); return; }
+  if((e.key === "Enter" || e.key === " ") && document.activeElement && document.activeElement.dataset){
+    const el = document.activeElement;
+    if(el.dataset.cmd || el.dataset.tab){ e.preventDefault(); activate(el); }
+  }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if(t.dataset.set && t.tagName === "SELECT"){
+    send("setting",{key:t.dataset.set,value:t.value});
+  }
+});
+/* 右键菜单（图库） */
+const ctx = $("#ctx");
+function hideCtx(){ ctx.style.display = "none"; }
+document.addEventListener("contextmenu", e => {
+  const cell = e.target.closest("[data-ctx]");
+  if(!cell){ hideCtx(); return; }
+  e.preventDefault();
+  const p = cell.dataset.ctx;
+  ctx.innerHTML = `<button data-cmd="set" data-arg="${esc(p)}">${ICON.photo}设为壁纸</button>
+    <button data-cmd="reveal" data-arg="${esc(p)}">${ICON.folder}在 Finder 中显示</button>
+    <button class="danger" data-cmd="blacklistPath" data-arg="${esc(p)}">${ICON.ban}拉黑这张</button>`;
+  ctx.style.display = "block";
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = Math.min(e.clientX, innerWidth - r.width - 8) + "px";
+  ctx.style.top = Math.min(e.clientY, innerHeight - r.height - 8) + "px";
+});
+document.addEventListener("keydown", e => { if(e.key === "Escape") hideCtx(); });
+window.__pcSetTab = t => { tab = t; if(S) fullRender(); };
+</script>
+</body>
+</html>
