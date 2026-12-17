@@ -80,7 +80,7 @@ enum SelfTest {
         let prefix = "papercycle.selftest.\(UUID().uuidString)"
         let store = Store(prefix: prefix, autostart: false)
         var applied: [URL] = []
-        store.applyOverride = { url in applied.append(url); return true }
+        store.overrideWallpaperWrite { url in applied.append(url); return true }
         store.mutateSettingsForTest { $0.folders = [entry] }
         store.rescanSync()
         check("store scan loads 9", store.images.count == 9)
@@ -174,15 +174,37 @@ enum SelfTest {
         // 8c. Bing 每日引擎（注入 provider，不依赖网络）
         let prefix2 = "papercycle.selftest2.\(UUID().uuidString)"
         let st2 = Store(prefix: prefix2, autostart: false)
-        st2.applyOverride = { _ in true }
         let bingCache = tmp.appendingPathComponent("bingcache")
         try? FileManager.default.createDirectory(at: bingCache, withIntermediateDirectories: true)
         st2.dailyCacheDir = bingCache
         let dailyImg = bingCache.appendingPathComponent("daily-demo.jpg")
         _ = DemoArt.writeImage(to: dailyImg, width: 1920, height: 1080, seed: 9)
+        var nextDailyImage = dailyImg
         st2.dailyProvider = { m, _, _, comp in
             comp(DailyInfo(date: Store.todayString(), title: "演示每日图", copyright: "© Demo",
-                           path: dailyImg.path, sourceURL: "https://example.com/x.jpg", market: m), nil)
+                           path: nextDailyImage.path, sourceURL: "https://example.com/x.jpg", market: m), nil)
+        }
+        var displayCount = 2
+        var desktopImages: [URL?] = [nil, nil]
+        var dropFirstExternalWrite = true
+        st2.wallpaperDisplays = {
+            (0..<displayCount).map { index in
+                Store.WallpaperDisplay(imageURL: { desktopImages[index] }, setImage: { url, _ in
+                    if index == 1 && url == dailyImg && dropFirstExternalWrite {
+                        dropFirstExternalWrite = false
+                    } else {
+                        desktopImages[index] = url
+                    }
+                    return true
+                })
+            }
+        }
+        func waitForDesktop(_ ready: () -> Bool) -> Bool {
+            let end = Date().addingTimeInterval(3)
+            while !ready() && Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            return ready()
         }
         st2.mutateSettingsForTest { $0.folders = [entry] }
         st2.rescanSync()
@@ -198,6 +220,35 @@ enum SelfTest {
         st2.removeFolder(builtinID)
         check("builtin folder not removable", st2.settings.folders.contains(where: { $0.id == builtinID }))
         check("daily schedules midnight", st2.nextDailyChange == BingClient.nextMidnight())
+        check("daily update retries a dropped external display write", desktopImages[1] != dailyImg
+              && waitForDesktop { desktopImages[1] == dailyImg })
+
+        displayCount = 1
+        nextDailyImage = r1.urls[0]
+        st2.refreshDaily(apply: true)
+        check("daily update while unplugged only reaches the connected display",
+              desktopImages == [nextDailyImage, dailyImg])
+        let changesAfterRefresh = st2.changesToday
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { displayCount = 2 }
+        check("late external display inherits current daily wallpaper", waitForDesktop { desktopImages[1] == nextDailyImage })
+        check("display catch-up preserves daily schedule and change count",
+              st2.nextDailyChange == BingClient.nextMidnight() && st2.changesToday == changesAfterRefresh)
+
+        displayCount = 0
+        nextDailyImage = dailyImg
+        st2.refreshDaily(apply: true)
+        check("daily with no displays awaits application", st2.currentURL != dailyImg && st2.dailyError != nil)
+        displayCount = 2
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        check("screen wake applies the pending daily image", waitForDesktop { st2.currentURL == dailyImg }
+              && desktopImages == [dailyImg, dailyImg] && st2.dailyError == nil)
+
+        st2.settings.allScreens = false
+        desktopImages = [r1.urls[0], r1.urls[0]]
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        check("wake honors main-display-only setting", waitForDesktop { desktopImages[0] == dailyImg }
+              && desktopImages[1] == r1.urls[0])
         st2.setDailyMode(false)
         check("exit daily restores rotation", !st2.settings.dailyMode && st2.isRunning)
         st2.dailyProvider = { _, _, _, comp in comp(nil, NSError(domain: "test", code: 1)) }
@@ -239,6 +290,17 @@ enum SelfTest {
 }
 
 extension Store {
+    func overrideWallpaperWrite(_ apply: @escaping (URL) -> Bool) {
+        var current: URL?
+        wallpaperDisplays = {
+            [WallpaperDisplay(imageURL: { current }, setImage: { url, _ in
+                guard apply(url) else { return false }
+                current = url
+                return true
+            })]
+        }
+    }
+
     func mutateSettingsForTest(_ block: (inout AppSettings) -> Void) {
         block(&settings)
     }
@@ -257,7 +319,7 @@ func renderPreviews(outDir: String) {
     defer { try? fm.removeItem(at: tmp) }
 
     let store = Store(prefix: "papercycle.preview.\(UUID().uuidString)", autostart: false)
-    store.applyOverride = { _ in true }
+    store.overrideWallpaperWrite { _ in true }
     let previewCache = tmp.appendingPathComponent("bingcache")
     try? FileManager.default.createDirectory(at: previewCache, withIntermediateDirectories: true)
     store.dailyCacheDir = previewCache
@@ -344,7 +406,7 @@ func renderPreviews(outDir: String) {
     store.resume()
 
     let empty = Store(prefix: "papercycle.preview.empty.\(UUID().uuidString)", autostart: false)
-    empty.applyOverride = { _ in true }
+    empty.overrideWallpaperWrite { _ in true }
     let panel = WebPanelController(store: empty, mode: "popover")
     var loaded = false
     panel.onReady = { loaded = true }

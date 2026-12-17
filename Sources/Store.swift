@@ -26,8 +26,25 @@ final class Store: ObservableObject {
 
     var tickHandler: (() -> Void)?
     var changeHandler: (() -> Void)?
-    /// 测试注入：拦截真实壁纸写入
-    var applyOverride: ((URL) -> Bool)?
+    struct WallpaperDisplay {
+        let imageURL: () -> URL?
+        let setImage: (URL, [NSWorkspace.DesktopImageOptionKey: Any]) -> Bool
+    }
+
+    /// 按系统主显示器在前的顺序枚举当前屏幕，测试可模拟热插拔和异步写入。
+    var wallpaperDisplays: () -> [WallpaperDisplay] = {
+        let workspace = NSWorkspace.shared
+        return NSScreen.screens.map { screen in
+            WallpaperDisplay(imageURL: { workspace.desktopImageURL(for: screen) }, setImage: { url, options in
+                do {
+                    try workspace.setDesktopImageURL(url, for: screen, options: options)
+                    return true
+                } catch {
+                    return false
+                }
+            })
+        }
+    }
     /// 测试注入：拦截 Bing 取图
     var dailyProvider: ((String, String, Int, @escaping (DailyInfo?, Error?) -> Void) -> Void)?
     private var rotationSnapshot: (running: Bool, remaining: TimeInterval?)?
@@ -39,6 +56,8 @@ final class Store: ObservableObject {
     private var scanGeneration = UUID()
     private var suppressSettingsHook = false
     private var timer: Timer?
+    private var wallpaperSyncWork: DispatchWorkItem?
+    private var pendingDailyWallpaper: URL?
     private var todayKey: String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         return f.string(from: Date())
@@ -81,6 +100,8 @@ final class Store: ObservableObject {
 
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(screensChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
         NotificationCenter.default.addObserver(
             self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
@@ -265,11 +286,37 @@ final class Store: ObservableObject {
         } else if isRunning, let next = nextChange, now >= next {
             advance(manual: false)
         }
+        screensChanged()
         tickHandler?()
     }
 
     @objc private func screensChanged() {
-        if let cur = currentURL { _ = applyWallpaper(cur) }
+        if currentURL != nil || pendingDailyWallpaper != nil { scheduleWallpaperSync() }
+    }
+
+    private func scheduleWallpaperSync(after delay: TimeInterval = 0.5, passes: Int = 4) {
+        wallpaperSyncWork?.cancel()
+        // 唤醒或热插拔后，显示器列表与各屏桌面可能分步就绪。
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.wallpaperSyncWork = nil
+            self.syncWallpaper()
+            if passes > 1 {
+                self.scheduleWallpaperSync(after: delay * 2, passes: passes - 1)
+            }
+        }
+        wallpaperSyncWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func syncWallpaper() {
+        guard let url = pendingDailyWallpaper ?? currentURL,
+              FileManager.default.fileExists(atPath: url.path),
+              writeWallpaper(url, onlyIfDifferent: true) else { return }
+        if pendingDailyWallpaper != nil {
+            recordCurrent(url)
+            tickHandler?()
+        }
     }
 
     // MARK: 轮换
@@ -313,6 +360,8 @@ final class Store: ObservableObject {
 
     /// 记录当前壁纸 / 历史 / 统计（轮换与每日模式共用）
     private func recordCurrent(_ url: URL) {
+        if pendingDailyWallpaper != nil { dailyError = nil }
+        pendingDailyWallpaper = nil
         currentURL = url
         history.removeAll { $0 == url }
         history.insert(url, at: 0)
@@ -372,10 +421,15 @@ final class Store: ObservableObject {
     // MARK: 壁纸应用
 
     @discardableResult
-    func applyWallpaper(_ url: URL) -> Bool {
-        if let applyOverride { return applyOverride(url) }
-        let screens = settings.allScreens ? NSScreen.screens : [NSScreen.main ?? NSScreen.screens.first].compactMap { $0 }
-        guard !screens.isEmpty else { return false }
+    private func applyWallpaper(_ url: URL) -> Bool {
+        let applied = writeWallpaper(url, onlyIfDifferent: false)
+        if applied && settings.allScreens { scheduleWallpaperSync() }
+        return applied
+    }
+
+    private func writeWallpaper(_ url: URL, onlyIfDifferent: Bool) -> Bool {
+        let displays = wallpaperDisplays().prefix(settings.allScreens ? .max : 1)
+        let target = url.standardizedFileURL.resolvingSymlinksInPath()
         let scaling: NSImageScaling
         switch settings.fillMode {
         case .fill, .fit: scaling = .scaleProportionallyUpOrDown
@@ -387,14 +441,15 @@ final class Store: ObservableObject {
             .allowClipping: NSNumber(value: settings.fillMode == .fill),
             .fillColor: NSColor(hex: settings.fillColorHex)
         ]
-        var ok = 0
-        for screen in screens {
-            do {
-                try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: options)
-                ok += 1
-            } catch { continue }
+        var applied = false
+        for display in displays {
+            if onlyIfDifferent, display.imageURL()?.standardizedFileURL.resolvingSymlinksInPath() == target {
+                applied = true
+            } else if display.setImage(url, options) {
+                applied = true
+            }
         }
-        return ok > 0
+        return applied
     }
 
     // MARK: Bing 每日模式
@@ -415,6 +470,7 @@ final class Store: ObservableObject {
             pausedRemaining = nil
             refreshDaily(apply: true)
         } else {
+            pendingDailyWallpaper = nil
             nextDailyChange = nil
             dailyError = nil
             if let snap = rotationSnapshot {
@@ -430,6 +486,7 @@ final class Store: ObservableObject {
 
     func refreshDaily(apply: Bool) {
         guard !dailyFetching else { return }
+        pendingDailyWallpaper = nil
         dailyFetching = true
         dailyError = nil
         tickHandler?()
@@ -456,10 +513,15 @@ final class Store: ObservableObject {
         }
     }
 
-    func applyDaily(_ info: DailyInfo) {
+    private func applyDaily(_ info: DailyInfo) {
         let url = URL(fileURLWithPath: info.path)
-        guard FileManager.default.fileExists(atPath: info.path), applyWallpaper(url) else {
+        let exists = FileManager.default.fileExists(atPath: info.path)
+        guard exists && applyWallpaper(url) else {
             dailyError = "每日壁纸应用失败：\(info.date)"
+            if exists && settings.dailyMode {
+                pendingDailyWallpaper = url
+                scheduleWallpaperSync()
+            }
             return
         }
         recordCurrent(url)
