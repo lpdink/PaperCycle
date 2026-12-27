@@ -106,6 +106,12 @@ struct AppSettings: Codable, Equatable {
 
 // MARK: - 扫描器
 
+extension URL {
+    /// 目录枚举、Finder 与缓存可能分别给出 /private/var、/var 或符号链接。
+    /// 轮换、历史、黑名单和 WebView 均使用同一个文件 URL。
+    var libraryURL: URL { resolvingSymlinksInPath().standardizedFileURL }
+}
+
 struct ScanResult {
     var urls: [URL] = []
     var counts: [UUID: Int] = [:]
@@ -134,7 +140,7 @@ enum LibraryScanner {
         let fm = FileManager.default
         // 内置源（Bing 缓存）优先认领文件，避免被父级用户文件夹递归重复计入
         let ordered = entries.sorted { ($0.isBuiltin ? 0 : 1) < ($1.isBuiltin ? 0 : 1) }
-        let disabledRoots = ordered.filter { $0.isBuiltin && !$0.enabled }.map { $0.path + "/" }
+        let disabledRoots = ordered.filter { $0.isBuiltin && !$0.enabled }.map { URL(fileURLWithPath: $0.path).libraryURL.path + "/" }
         for entry in ordered where entry.enabled {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: entry.path, isDirectory: &isDir) else {
@@ -144,7 +150,7 @@ enum LibraryScanner {
             }
             var found: [URL] = []
             if isDir.boolValue {
-                let root = URL(fileURLWithPath: entry.path)
+                let root = URL(fileURLWithPath: entry.path).libraryURL
                 if let en = fm.enumerator(at: root,
                                           includingPropertiesForKeys: [.isRegularFileKey],
                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
@@ -160,7 +166,8 @@ enum LibraryScanner {
             found.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
             var kept = 0
             for url in found {
-                let std = url.standardizedFileURL.path
+                let file = url.libraryURL
+                let std = file.path
                 if blacklist.contains(std) || disabledRoots.contains(where: { std.hasPrefix($0) }) || !seen.insert(std).inserted { continue }
                 if let minSide = minShortSide, let size = pixelSize(of: url) {
                     if min(size.w, size.h) < minSide {
@@ -168,7 +175,7 @@ enum LibraryScanner {
                         continue
                     }
                 }
-                result.urls.append(url)
+                result.urls.append(file)
                 kept += 1
             }
             result.counts[entry.id] = kept
