@@ -2,12 +2,11 @@
 
 # PaperCycle
 
-**macOS 菜单栏壁纸轮换 + Bing 每日壁纸**
+**macOS 菜单栏与 Linux 桌面壁纸轮换 · Bing 每日壁纸**
 
-把你的图片文件夹变成自动轮换的桌面壁纸；一键开启「每日模式」，每天自动换上 Bing 每日美图——
-就像给 macOS 装上了它一直没有的 Bing 壁纸客户端。
+点击「取图并应用」即可下载并尝试应用 Bing 当日壁纸，每日模式关闭时也可使用。取到的图片立即入库并出现在「取图记录」中。启用内置「Bing 每日壁纸」来源后，符合最低分辨率且未被拉黑的图片会同时出现在图库和轮换池。成功应用后，当前壁纸与「最近更换」也会同步更新。
 
-[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-0A0F1E?logo=apple&logoColor=white)](#安装)
+[![macOS 13+](https://img.shields.io/badge/macOS-13%2B-0A0F1E?logo=apple&logoColor=white)](#macos)
 [![License MIT](https://img.shields.io/badge/license-MIT-2FE6C8)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/lpdink/PaperCycle?label=release&color=4D7CFE)](https://github.com/lpdink/PaperCycle/releases/latest)
 
@@ -15,129 +14,142 @@
 
 ---
 
-## ⬇️ 一键下载
+## ⬇️ 下载
 
-<div align="center">
+| 平台 | 最新发布包 |
+| :--- | :--- |
+| macOS 13+ · Apple 芯片与 Intel | [PaperCycle.dmg](https://github.com/lpdink/PaperCycle/releases/latest/download/PaperCycle.dmg) |
+| Linux · Python 3.10+ | [PaperCycle-Linux.tar.gz](https://github.com/lpdink/PaperCycle/releases/latest/download/PaperCycle-Linux.tar.gz) |
 
-### [💿 点我下载最新版 PaperCycle.dmg](https://github.com/lpdink/PaperCycle/releases/latest/download/PaperCycle.dmg)
+Linux 下载从 1.2.0 起提供。[发布记录](https://github.com/lpdink/PaperCycle/releases)
 
-标准 macOS 磁盘映像 · 链接永远指向最新 release · 无需编译
-（也可以去 [Releases 页面](https://github.com/lpdink/PaperCycle/releases/latest) 看更新说明）
+## 安装
 
-</div>
+### Linux
 
-## 安装（三步）
+使用系统 Python 及系统软件包提供的 GTK 3、WebKitGTK 4.1、PyGObject 和 Pillow。请在有 D-Bus 用户会话的图形桌面中运行。
 
-1. **双击** 下载到的 `PaperCycle.dmg`，挂载出安装窗口
-2. **拖拽** 窗口里的 PaperCycle 图标到右边的 Applications 文件夹（窗口内有箭头指引）
-3. **首次打开**：在 app 上 **右键 → 打开** → 弹窗里再点「打开」
-   （因为未做 Apple 公证，直接双击会被 Gatekeeper 拦；右键打开一次后即可正常双击）
-   如果仍被拦，终端执行一次：
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/PaperCycle.app
-   ```
+**Arch Linux（含 Niri + DankMaterialShell）**
 
-打开后菜单栏会出现一个「叠放照片」图标：**左键**展开控制面板，**右键**快捷菜单。没有 Dock 图标，安静常驻。
+```sh
+sudo pacman -S --needed python python-gobject python-pillow gtk3 webkit2gtk-4.1
+```
 
-## 界面预览
+**Ubuntu 24.04**
 
-独立设置窗口：当前壁纸 / 倒计时 / Bing 每日卡片 / 文件夹 / 节奏 / 行为 / 完整图库
+```sh
+sudo apt install python3 python3-gi python3-pil gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+```
 
-![独立设置窗口](docs/screenshots/window.png)
+启动前确保当前会话能调用对应的壁纸后端。
 
-托盘面板（左键菜单栏图标展开，三个页签）：
+| 桌面会话 | 壁纸后端 |
+| :--- | :--- |
+| Niri + DankMaterialShell（DMS） | 正在运行的 DMS 和 PATH 中的 `dms`。DMS 分屏壁纸模式还会调用 `niri` 查询已启用的输出。 |
+| GNOME（含 Ubuntu 默认桌面） | `gsettings` 与 GNOME 桌面背景设置。 |
+| KDE Plasma | `plasma-apply-wallpaperimage`。 |
+| 其他 Wayland 会话 | 正在运行的 DMS、`awww` 或 `swww` 服务，且对应命令在 PATH 中。 |
 
-| 壁纸页：预览 · 倒计时环 · 历史回退 | Bing 每日模式：日期徽标 · 午夜倒计时 |
-| :---: | :---: |
-| ![托盘壁纸页](docs/screenshots/tray-wallpaper.png) | ![托盘每日模式](docs/screenshots/tray-daily.png) |
-| **设置页：间隔 / 顺序 / 填充 / 行为** | **图库页：文件夹管理 · 缩略图速切** |
-| ![托盘设置页](docs/screenshots/tray-settings.png) | ![托盘图库页](docs/screenshots/tray-library.png) |
+解压后进入 `PaperCycle`，选择直接运行或安装到当前用户。
+
+```sh
+tar -xzf PaperCycle-Linux.tar.gz
+cd PaperCycle
+./Linux/papercycle       # 直接运行
+./Linux/install.sh       # 安装到当前用户并添加应用菜单入口
+```
+
+用户安装无需 root。默认启动器位于 `~/.local/share/papercycle/Linux/papercycle`。若设置了绝对路径 `XDG_DATA_HOME`，程序、数据与应用菜单入口都使用该目录。
+
+### macOS
+
+1. 双击 `PaperCycle.dmg`，将 PaperCycle 拖入 `Applications`。
+2. 从「应用程序」打开 PaperCycle。若 Gatekeeper 拦截，尝试右键点「打开」。如果仍被拦，在「系统设置 → 隐私与安全性」为刚尝试打开的 PaperCycle 选择「仍要打开」。
+3. 点菜单栏里的叠放照片图标展开面板，右键可打开快捷菜单。面板右上角可打开独立设置窗口。
 
 ## 快速上手
 
-- **换自己的壁纸**：面板「图库」页 → 添加文件夹（支持子文件夹）→ 回「壁纸」页点「开始轮换」
-- **Bing 每日壁纸**：面板「设置」页或独立窗口 → 打开「每日模式」开关 → 立即取今日图并应用，
-  之后每天 00:00 自动换新一天的图（合盖错过会在唤醒时补取）
-- **节奏随便定**：1 分钟到 1 天任意间隔；随机不重复 / 顺序循环；暂停会冻结倒计时，继续接着走
-- 独立窗口（面板右上角 🖥 按钮）：完整图库网格、右键拉黑 / 定位、黑名单恢复、今日统计
+- **轮换自己的壁纸**。在图库添加文件夹，子文件夹也会扫描。Linux 还可通过「添加图片」一次选取多张图片。在壁纸页开始轮换，按需选择随机或顺序、调整间隔，或暂停后继续倒计时。
+- **只换一次 Bing 壁纸**。在 Bing 区域选择地区与分辨率，再点「取图并应用」。可选 4K UHD、1920×1080 或跟随屏幕。「取图记录」按日期从新到旧排列，点击缩略图可应用。
+- **每天自动更新**。开启「每日模式」会暂停普通轮换，立即取图，并在本地午夜更新。休眠跨过更新时间后，程序恢复运行时会补取。取图失败时保留已缓存的图片，并在每日模式下自动重试。
+- **整理图库**。用来源开关、最低分辨率和黑名单调整轮换池。可在黑名单中恢复图片，在文件管理器中定位文件，或在近期切换历史中返回上一张。
 
-## 功能一览
+### 后台、登录自启与退出
 
-**轮换引擎**
-- 任意间隔：秒 / 分钟 / 小时 / 天（1–999，下限 5 秒）+ 常用预设
-- 洗牌袋随机：一轮内不重复、不连续重复；或顺序循环
-- 暂停冻结剩余时间；继续从冻结处倒计时、不立即换图
-- 睡眠唤醒补偿：合盖过期，开盖立即补换
-- 投屏 / 镜像自动暂缓（可关），避免共享屏幕时社死
-- 多显示器同图 / 仅主屏；外接屏热插拔自动补设
-- 填充：填满裁切 / 完整留边 / 居中 / 拉伸 + 留边底色自选
+- **Linux**。关闭窗口后继续在后台轮换。从应用菜单或再次运行启动器可唤回窗口。用窗口右上角的「退出 PaperCycle」或 `Ctrl+Q` 结束进程。设置中的「登录时启动」会写入 XDG 自启项，由桌面会话在登录时后台启动。如果会话不处理 XDG 自启，可使用会话自己的启动机制调用 PaperCycle 启动器的绝对路径，并传入 `--background`。
+- **macOS**。关闭设置窗口后仍可从菜单栏唤回。可在设置中开启「登录时启动」，或从菜单栏面板退出。
 
-**图库**
-- 递归扫描子文件夹；PNG / JPG / HEIC / HEIF / WebP / TIFF / BMP / GIF / AVIF
-- 跨文件夹去重、隐藏文件跳过、最低分辨率过滤（1080p / 2K / 4K / 跟随屏幕）
-- 失效文件夹报错不崩；拉黑 / 恢复；历史回退「上一张」
+### 缓存与卸载
 
-**Bing 每日模式** 🌏
-- 每天 00:00 自动取 Bing 每日图并更换；唤醒补取；失败 30 分钟自动重试
-- 8 个市场可选（zh-CN / en-US / ja-JP / en-GB / de-DE / fr-FR / en-IN / pt-BR）
-- 分辨率：4K UHD / 1920×1080 / 跟随屏幕
-- 今日图预览 + 标题 + 版权信息；往期每日图缓存可回看应用
-- **取到的每日图自动入库**：作为内置图库源「Bing 每日壁纸」加入轮换池，可随时手动切换/参与随机
-- 开启时挂起普通轮换，关闭即恢复原轮换状态
+- **Linux**。Bing 缓存默认位于 `~/.local/share/papercycle/BingDaily/`，设置和历史保存在同级的 `state.json`。Bing 区域的文件夹按钮可直接打开缓存。卸载前关闭登录自启并退出。免安装版可删除解压目录。已安装版可运行下列命令移除程序和桌面入口，保留设置、历史、缓存及原图片。
 
-**托盘与窗口**
-- 面板三页签：壁纸（预览 / 倒计时环 / 立即更换 / 暂停 / 上一张 / 拉黑 / Finder / 历史条）、图库、设置
-- 独立窗口：完整图库网格 + 右键菜单 + 黑名单 + 统计
-- 菜单栏倒计时文字（可开关）、换壁纸图标闪烁、登录自启、配置 / 历史持久化
+  ```sh
+  case ${XDG_DATA_HOME:-} in
+    /*) pc_data=$XDG_DATA_HOME ;;
+    *) pc_data=$HOME/.local/share ;;
+  esac
+  case ${XDG_CONFIG_HOME:-} in
+    /*) pc_config=$XDG_CONFIG_HOME ;;
+    *) pc_config=$HOME/.config ;;
+  esac
+  rm -rf -- "$pc_data/papercycle/Linux" "$pc_data/papercycle/Resources"
+  rm -f -- "$pc_data/papercycle/LICENSE" \
+    "$pc_data/applications/com.abiter.papercycle.desktop" \
+    "$pc_config/autostart/papercycle.desktop"
+  ```
 
-## 常见问题
+- **macOS**。Bing 缓存位于 `~/Library/Application Support/PaperCycle/BingDaily/`。关闭登录自启并退出，将 `Applications` 中的 PaperCycle 移到废纸篓即可卸载，保留设置、历史、缓存及原图片。
 
-**Q：被 Gatekeeper 拦截？**
-A：见安装第 3 步（右键打开一次，或 xattr 命令）。
+### 平台限制
 
-**Q：为什么另一个桌面的壁纸没换？**
-A：macOS 公开 API 只能设置**当前 Space** 的壁纸，这是系统限制；切换桌面后该桌面仍用它自己的壁纸。
+- **Linux**。缩略图和图库扫描依赖系统 Pillow 能解码的图片格式，桌面后端也必须能显示该图片。屏幕范围与填充方式由桌面后端决定。应用以独立窗口运行。
+- **macOS**。支持填充方式与留边底色、主屏或多屏、镜像时暂缓、菜单栏倒计时。系统的壁纸 API 仅能设置当前 Space。
 
-**Q：没网的时候每日模式会怎样？**
-A：保留上一次已下载的每日图；取图失败每 30 分钟重试，恢复网络后自动补上。
+## 界面预览
 
-**Q：每日图存在哪？**
-A：`~/Library/Application Support/PaperCycle/BingDaily/`（面板里「缓存目录」按钮可直接打开）。
+独立设置窗口
 
-**Q：会联网上传我的东西吗？**
-A：不会。唯一网络请求是向 Bing 拉取每日图；其余全部本地。
+![独立设置窗口](docs/screenshots/window.png)
 
-## 从源码构建
+macOS 菜单栏面板
 
-需要 macOS 13+ 与 Command Line Tools（`swiftc`）：
+| 壁纸 | Bing 每日模式 |
+| :---: | :---: |
+| ![托盘壁纸页](docs/screenshots/tray-wallpaper.png) | ![托盘每日模式](docs/screenshots/tray-daily.png) |
+| **设置** | **图库** |
+| ![托盘设置页](docs/screenshots/tray-settings.png) | ![托盘图库页](docs/screenshots/tray-library.png) |
+
+## 从源码构建与自测
 
 ```sh
-git clone git@github.com:lpdink/PaperCycle.git
+git clone https://github.com/lpdink/PaperCycle.git
 cd PaperCycle
-./build.sh --install --run     # 编译 + 图标 + 组装 + 签名 + 安装 + 启动
-./Tools/make_dmg.sh            # 另出标准安装映像 build/PaperCycle.dmg（拖拽安装窗口）
 ```
 
-测试：
+**Linux** 安装上文的软件包后运行以下命令。GTK 冒烟测试需要图形会话，使用临时数据启动真实界面和缩略图桥接，完成后自动退出。
 
 ```sh
-./build/PaperCycle --selftest                # 44 项自测：引擎/扫描/持久化/壁纸API往返/Bing取图(真实网络)
-./build/PaperCycle --render-previews out/    # 离屏 UI 快照 + 17 项真实点击链路 QA
-PAPER_CYCLE_SMOKE=1 ./build/PaperCycle       # 活体冒烟：托盘 + 面板 + 窗口
+python3 -m unittest discover -s Linux -p 'test_*.py'
+./Linux/papercycle --smoke-test
+./Tools/make_linux.sh                         # build/PaperCycle-Linux.tar.gz
 ```
+
+**macOS** 需要 Command Line Tools（`swiftc`）与 Python 3。离线自测可用于无需联网和修改桌面的构建验证。
+
+```sh
+./build.sh
+./build/PaperCycle --offline-test
+./Tools/make_dmg.sh                          # build/PaperCycle.dmg
+```
+
+在 macOS 图形会话中还可运行 `./build/PaperCycle --selftest`（含真实网络取图和壁纸设置往返测试），或运行 `./build/PaperCycle --render-previews out/` 生成界面预览。源码安装及启动可用 `./build.sh --install --run`。
 
 ## 架构
 
-借鉴 [magpie](https://github.com/yetone/magpie) 的产品形态与渲染路线（原生托盘壳 + 系统 WebView 渲染 Web UI），
-去掉跨平台包袱，纯 Swift 实现：
+两端共用 `Resources/ui.html` 的液态玻璃风格界面和缩略图协议。macOS 使用 Swift、AppKit 与 WKWebView，通过 `NSWorkspace` 设置壁纸。Linux 使用 Python、GTK 3 与 WebKitGTK，通过当前桌面会话的壁纸后端应用图片。
 
-- **分发**：`Tools/make_dmg.sh` 用 dmgbuild 生成 UDZO 压缩 DMG（含拖拽安装背景、Applications 快捷方式、卷图标），双击挂载即拖即装
-- **AppKit 壳**：`NSStatusItem` + 固定尺寸锚定 `NSPanel`（nonactivating，首次点击即生效）+ 独立 `NSWindow`
-- **WKWebView 渲染**：`Resources/ui.html` 单文件双布局；JS→Swift 消息桥、Swift→JS 状态推流；
-  缩略图自定义 `pcimg://` scheme（CGImageSource 解码 + 缓存）
-- **原生引擎**：`NSWorkspace` 写壁纸；`Store` 单一状态源；扫描 / 轮换 / 午夜调度为可测纯逻辑
-- **Bing 取图**：`HPImageArchive.aspx` 接口 + `urlbase` 拼分辨率，方式借鉴
-  [niumoo/bing-wallpaper](https://github.com/niumoo/bing-wallpaper)（该项目为 Java 归档站，无 macOS 客户端）
+产品形态借鉴 [magpie](https://github.com/yetone/magpie)。
+Bing 取图方式借鉴 [niumoo/bing-wallpaper](https://github.com/niumoo/bing-wallpaper)。
 
 ## 许可
 

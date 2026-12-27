@@ -14,6 +14,8 @@ struct DailyInfo: Codable, Equatable {
 enum BingClient {
     static let markets = ["zh-CN", "en-US", "ja-JP", "en-GB", "de-DE", "fr-FR", "en-IN", "pt-BR"]
 
+    static let resolutions = ["uhd", "1080", "screen"]
+
     static var cacheDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("PaperCycle/BingDaily", isDirectory: true)
@@ -42,7 +44,7 @@ enum BingClient {
     }
 
     static func dateString(fromBasic basic: String) -> String? {
-        guard basic.count == 8 else { return nil }
+        guard basic.utf8.count == 8, basic.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         let y = basic.prefix(4), m = basic.dropFirst(4).prefix(2), d = basic.suffix(2)
         return "\(y)-\(m)-\(d)"
     }
@@ -51,7 +53,8 @@ enum BingClient {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let images = obj["images"] as? [[String: Any]],
               let first = images.first,
-              let urlbase = first["urlbase"] as? String,
+              let urlbase = first["urlbase"] as? String, urlbase.hasPrefix("/"),
+              URL(string: host(for: market) + urlbase + "_UHD.jpg") != nil,
               let enddate = first["enddate"] as? String,
               let date = dateString(fromBasic: enddate) else { return nil }
         return (urlbase,
@@ -66,53 +69,73 @@ enum BingClient {
         return cal.date(byAdding: .day, value: 1, to: start) ?? date.addingTimeInterval(86400)
     }
 
-    static func cacheFile(date: String, market: String, resolution: String) -> URL {
-        cacheDir.appendingPathComponent("\(date)-\(market)-\(resolution).jpg")
-    }
-    static func sidecarFile(date: String, market: String, resolution: String) -> URL {
-        cacheDir.appendingPathComponent("\(date)-\(market)-\(resolution).json")
-    }
-
-    /// 已缓存的每日壁纸（新→旧）
-    static func cachedInfos() -> [DailyInfo] {
+    /// 每个路径只保留一条，同日优先最近写入的元数据。
+    static func cachedInfos(in directory: URL) -> [DailyInfo] {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: nil) else { return [] }
-        var infos: [DailyInfo] = []
+        guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        var infos: [(DailyInfo, Date)] = []
         for f in files where f.pathExtension == "json" {
             if let data = try? Data(contentsOf: f),
                let info = try? JSONDecoder().decode(DailyInfo.self, from: data),
                fm.fileExists(atPath: info.path) {
-                infos.append(info)
+                let modified = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                infos.append((info, modified ?? .distantPast))
             }
         }
-        return infos.sorted { $0.date > $1.date }
+        infos.sort {
+            if $0.0.date != $1.0.date { return $0.0.date > $1.0.date }
+            if $0.1 != $1.1 { return $0.1 > $1.1 }
+            return $0.0.path < $1.0.path
+        }
+        var seen = Set<String>()
+        return infos.compactMap { seen.insert($0.0.path).inserted ? $0.0 : nil }
     }
 
     static func fetch(market: String, resolution: String, screenShortSide: Int,
-                      completion: @escaping (DailyInfo?, Error?) -> Void) {
+                      directory: URL = cacheDir, completion: @escaping (DailyInfo?, Error?) -> Void) {
+        guard markets.contains(market), resolutions.contains(resolution) else {
+            completion(nil, URLError(.badURL))
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            completion(nil, error)
+            return
+        }
         var req = URLRequest(url: archiveURL(market: market), timeoutInterval: 20)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
                      forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, _, err in
-            guard let data, let parsed = parseArchive(data, market: market) else {
+        URLSession.shared.dataTask(with: req) { data, response, err in
+            guard err == nil, (response as? HTTPURLResponse)?.statusCode == 200,
+                  let data, let parsed = parseArchive(data, market: market) else {
                 DispatchQueue.main.async { completion(nil, err ?? NSError(domain: "bing", code: -1, userInfo: [NSLocalizedDescriptionKey: "接口响应解析失败"])) }
                 return
             }
-            let file = cacheFile(date: parsed.date, market: market, resolution: resolution)
-            let sidecar = sidecarFile(date: parsed.date, market: market, resolution: resolution)
+            let stem = "\(parsed.date)-\(market)-\(resolution)"
+            let file = directory.appendingPathComponent(stem + ".jpg")
+            let sidecar = directory.appendingPathComponent(stem + ".json")
             let source = imageURL(market: market, urlbase: parsed.urlbase, resolution: resolution, screenShortSide: screenShortSide)
             let info = DailyInfo(date: parsed.date, title: parsed.title, copyright: parsed.copyright,
                                  path: file.path, sourceURL: source.absoluteString, market: market)
             let finish = {
-                if let d = try? JSONEncoder().encode(info) { try? d.write(to: sidecar) }
-                DispatchQueue.main.async { completion(info, nil) }
+                do {
+                    try JSONEncoder().encode(info).write(to: sidecar, options: .atomic)
+                    DispatchQueue.main.async { completion(info, nil) }
+                } catch {
+                    DispatchQueue.main.async { completion(nil, error) }
+                }
             }
-            if FileManager.default.fileExists(atPath: file.path) { finish(); return }
+            if FileManager.default.fileExists(atPath: file.path), LibraryScanner.pixelSize(of: file) != nil,
+               let metadata = try? Data(contentsOf: sidecar),
+               let previous = try? JSONDecoder().decode(DailyInfo.self, from: metadata),
+               previous.sourceURL == info.sourceURL { finish(); return }
             var imgReq = URLRequest(url: source, timeoutInterval: 60)
             imgReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
                             forHTTPHeaderField: "User-Agent")
-            URLSession.shared.dataTask(with: imgReq) { imgData, _, imgErr in
-                guard let imgData, imgData.count > 10_000,
+            URLSession.shared.dataTask(with: imgReq) { imgData, imgResponse, imgErr in
+                guard imgErr == nil, (imgResponse as? HTTPURLResponse)?.statusCode == 200,
+                      let imgData, imgData.count > 10_000,
                       let src = CGImageSourceCreateWithData(imgData as CFData, nil),
                       CGImageSourceGetCount(src) > 0 else {
                     DispatchQueue.main.async { completion(nil, imgErr ?? NSError(domain: "bing", code: -2, userInfo: [NSLocalizedDescriptionKey: "图片下载失败"])) }

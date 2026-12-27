@@ -79,16 +79,8 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s Linux -p 'test_*.py'
       - name: Smoke test the GTK app under Xvfb
         run: PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a ./Linux/papercycle --smoke-test
-      - name: Build Linux archive with the offline README
-        run: |
-          ./Tools/make_linux.sh
-          archive=build/PaperCycle-Linux.tar.gz
-          stage=$(mktemp -d build/.linux-readme.XXXXXX)
-          trap 'rm -rf -- "$stage"' EXIT
-          tar --extract --gzip --same-permissions --file="$archive" -C "$stage"
-          install -m 0644 README.md "$stage/PaperCycle/"
-          tar -czf "$stage/PaperCycle-Linux.tar.gz" -C "$stage" PaperCycle
-          mv -fT -- "$stage/PaperCycle-Linux.tar.gz" "$archive"
+      - name: Build Linux archive
+        run: ./Tools/make_linux.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Linux

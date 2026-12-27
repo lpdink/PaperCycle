@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var popoverPanel: WebPanelController!
     var windowPanel: WebPanelController?
     var window: NSWindow?
+    private weak var activeMenu: NSMenu?
+    private var updateQueued = false
     private var flashWork: DispatchWorkItem?
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
@@ -36,10 +38,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMonitors()
 
         store.tickHandler = { [weak self] in
-            self?.updateTitle()
-            guard let self else { return }
-            if self.trayPanel.isVisible { self.popoverPanel.pushState() }
-            if let w = self.window, w.isVisible { self.windowPanel?.pushState() }
+            // 同一轮事件中的扫描、取图和写屏只推一次最终快照。
+            guard let self, !self.updateQueued else { return }
+            self.updateQueued = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updateQueued = false
+                self.updateTitle()
+                if let menu = self.activeMenu { self.updateMenu(menu) }
+                if self.trayPanel.isVisible { self.popoverPanel.pushState() }
+                if self.window?.isVisible == true { self.windowPanel?.pushState() }
+            }
         }
         store.changeHandler = { [weak self] in self?.flashIcon() }
 
@@ -172,26 +181,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
-        let header = NSMenuItem(title: "PaperCycle · \(store.statusText)", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
-        if store.isRunning {
-            let next = NSMenuItem(title: "下一张 \(formatRemaining(store.remaining))", action: nil, keyEquivalent: "")
-            next.isEnabled = false
-            menu.addItem(next)
-        }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "立即更换", action: #selector(nextNow), keyEquivalent: "").target = self
-        menu.addItem(withTitle: store.isRunning ? "暂停轮换" : "开始轮换", action: #selector(toggleRun), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "", action: #selector(nextNow), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "", action: #selector(toggleRun), keyEquivalent: "").target = self
         menu.addItem(withTitle: "打开设置窗口…", action: #selector(openWindow), keyEquivalent: "").target = self
         menu.addItem(withTitle: "重新扫描图库", action: #selector(rescan), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 PaperCycle", action: #selector(quit), keyEquivalent: "q").target = self
+        activeMenu = menu
+        updateMenu(menu)
         return menu
     }
 
-    @objc private func nextNow() { store.advance(manual: true) }
-    @objc private func toggleRun() { store.toggleRunning() }
+    private func updateMenu(_ menu: NSMenu) {
+        let daily = store.settings.dailyMode
+        let countdown = store.armed ? " · " + formatRemaining(store.remaining) : ""
+        menu.item(at: 0)?.title = "PaperCycle · " + store.statusText + countdown
+        menu.item(at: 2)?.title = daily ? "立即取图应用" : "立即更换"
+        menu.item(at: 3)?.title = daily ? "退出每日模式" : (store.isRunning ? "暂停轮换" : "开始轮换")
+    }
+
+    @objc private func nextNow() {
+        if store.settings.dailyMode { store.refreshDaily(apply: true) }
+        else { store.advance(manual: true) }
+    }
+    @objc private func toggleRun() {
+        if store.settings.dailyMode { store.setDailyMode(false) }
+        else { store.toggleRunning() }
+    }
     @objc private func openWindow() { showWindow() }
     @objc private func rescan() { store.rescan() }
     @objc private func quit() { NSApp.terminate(nil) }
@@ -199,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateTitle() {
         guard let button = statusItem.button else { return }
         let text: String
-        if store.settings.showCountdown && store.isRunning {
+        if store.settings.showCountdown && (store.isRunning || store.settings.dailyMode) {
             text = " " + formatCountdownShort(store.remaining)
         } else {
             text = ""
@@ -260,6 +280,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - 入口
 
 let args = CommandLine.arguments
+if args.contains("--offline-test") {
+    exit(OfflineTest.run() ? 0 : 1)
+}
 if args.contains("--selftest") {
     exit(SelfTest.run() ? 0 : 1)
 }
