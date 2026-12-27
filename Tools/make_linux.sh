@@ -14,7 +14,7 @@ if [[ -f Linux/bing.py ]]; then
     install -m 0644 Linux/bing.py "$package/Linux/"
 fi
 install -m 0644 Resources/ui.html "$package/Resources/"
-install -m 0644 LICENSE "$package/"
+install -m 0644 LICENSE README.md "$package/"
 
 tar -czf "$stage/PaperCycle-Linux.tar.gz" -C "$stage" PaperCycle
 mv -fT -- "$stage/PaperCycle-Linux.tar.gz" build/PaperCycle-Linux.tar.gz
