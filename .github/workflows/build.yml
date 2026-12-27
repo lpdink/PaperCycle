@@ -1,0 +1,58 @@
+name: Build PaperCycle
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git branch, tag, or commit to build (defaults to the selected ref)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Build universal macOS app
+        run: ./build.sh
+      - name: Run macOS offline tests
+        run: ./build/PaperCycle --offline-test
+      - name: Build disk image
+        run: ./Tools/make_dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS
+          path: build/PaperCycle.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dbus-daemon gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-gi python3-pil xauth xvfb
+      - name: Run Linux unit tests
+        run: /usr/bin/python3 -m unittest discover -s Linux -p 'test_*.py'
+      - name: Smoke test the GTK app under Xvfb
+        run: PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a ./Linux/papercycle --smoke-test
+      - name: Build Linux archive
+        run: ./Tools/make_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux
+          path: build/PaperCycle-Linux.tar.gz
+          if-no-files-found: error
