@@ -61,63 +61,12 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
 
     func pushState() {
         guard ready, let webView else { return }
-        let s = store.settings
-        let fm = FileManager.default
-        var folders: [[String: Any]] = []
-        for f in s.folders {
-            folders.append(["id": f.id.uuidString, "path": f.path,
-                            "name": f.isBuiltin ? "Bing 每日壁纸" : f.displayName,
-                            "enabled": f.enabled, "count": store.folderCounts[f.id] ?? 0,
-                            "builtin": f.isBuiltin])
-        }
-        let images = store.images.prefix(400).map { ["p": $0.path, "n": $0.lastPathComponent] }
-        let state: [String: Any] = [
-            "mode": mode,
-            "running": store.isRunning,
-            "armed": store.armed,
-            "statusText": store.statusText,
-            "remaining": store.remaining,
-            "progress": store.progress,
-            "intervalLabel": s.intervalLabel,
-            "settings": [
-                "intervalValue": s.intervalValue,
-                "intervalUnit": s.intervalUnit.rawValue,
-                "order": s.order.rawValue,
-                "fillMode": s.fillMode.rawValue,
-                "fillColorHex": s.fillColorHex,
-                "minResolution": s.minResolution.rawValue,
-                "allScreens": s.allScreens,
-                "startOnLaunch": s.startOnLaunch,
-                "changeOnStart": s.changeOnStart,
-                "showCountdown": s.showCountdown,
-                "pauseWhileMirroring": s.pauseWhileMirroring,
-                "launchAtLogin": s.launchAtLogin
-            ],
-            "folders": folders,
-            "images": images,
-            "total": store.images.count,
-            "current": store.currentURL?.path ?? "",
-            "currentName": store.currentURL?.lastPathComponent ?? "",
-            "currentDir": store.currentURL?.deletingLastPathComponent().lastPathComponent ?? "",
-            "history": store.history.prefix(12).map { $0.path },
-            "blacklist": s.blacklist,
-            "scanning": store.isScanning,
-            "error": store.lastError ?? "",
-            "changesToday": store.changesToday,
-            "canPrev": store.canGoPrevious,
-            "dailyMode": s.dailyMode,
-            "dailyFetching": store.dailyFetching,
-            "dailyError": store.dailyError ?? "",
-            "daily": store.dailyInfo.map { ["date": $0.date, "title": $0.title, "copyright": $0.copyright, "path": $0.path, "url": $0.sourceURL, "market": $0.market] } ?? [:],
-            "dailyHistory": BingClient.cachedInfos().prefix(8).map { ["date": $0.date, "path": $0.path, "title": $0.title] },
-            "markets": BingClient.markets
-        ]
+        let state = store.webState(mode: mode)
         guard let data = try? JSONSerialization.data(withJSONObject: state),
               var json = String(data: data, encoding: .utf8) else { return }
         json = json.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
                    .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
         webView.evaluateJavaScript("window.__pcState && window.__pcState(\(json));", completionHandler: nil)
-        _ = fm
     }
 
     // MARK: JS → Swift
@@ -151,13 +100,13 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
         case "rescan": store.rescan()
         case "openWindow": openWindow()
         case "quit": NSApp.terminate(nil)
-        case "dismissError": store.lastError = nil
+        case "dismissError": store.dismissError()
         case "dailyMode":
             if let on = arg as? Bool { store.setDailyMode(on) }
         case "dailyFetchNow": store.refreshDaily(apply: true)
         case "dailySet":
             if let p = arg as? String { store.showDailyHistory(p) }
-        case "dailyReveal": NSWorkspace.shared.open(BingClient.cacheDir)
+        case "dailyReveal": NSWorkspace.shared.open(store.dailyCacheDir)
         case "launchAtLogin":
             if let on = arg as? Bool { store.setLaunchAtLogin(on) }
         case "setting":
@@ -166,7 +115,7 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
             }
         default: break
         }
-        pushState()
+        if let notify = store.tickHandler { notify() } else { pushState() }
     }
 
     private func applySetting(key: String, value: Any?) {
@@ -181,7 +130,7 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
         case "fillMode":
             if let v = value as? String, let m = FillMode(rawValue: v) { store.settings.fillMode = m }
         case "fillColorHex":
-            if let v = value as? Int { store.settings.fillColorHex = UInt32(v) }
+            if let v = value as? Int, (0...0xFFFFFF).contains(v) { store.settings.fillColorHex = UInt32(v) }
         case "minResolution":
             if let v = value as? String, let r = MinResolution(rawValue: v) { store.settings.minResolution = r }
         case "allScreens": if let v = value as? Bool { store.settings.allScreens = v }
@@ -189,8 +138,8 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
         case "changeOnStart": if let v = value as? Bool { store.settings.changeOnStart = v }
         case "showCountdown": if let v = value as? Bool { store.settings.showCountdown = v }
         case "pauseWhileMirroring": if let v = value as? Bool { store.settings.pauseWhileMirroring = v }
-        case "dailyMarket": if let v = value as? String { store.settings.dailyMarket = v }
-        case "dailyResolution": if let v = value as? String { store.settings.dailyResolution = v }
+        case "dailyMarket": if let v = value as? String, BingClient.markets.contains(v) { store.settings.dailyMarket = v }
+        case "dailyResolution": if let v = value as? String, BingClient.resolutions.contains(v) { store.settings.dailyResolution = v }
         default: break
         }
     }
@@ -211,7 +160,7 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
         let id = ObjectIdentifier(urlSchemeTask)
         taskLock.lock(); liveTasks.insert(id); taskLock.unlock()
         guard let url = urlSchemeTask.request.url,
-              let path = url.path.removingPercentEncoding else {
+              let path = thumbnailPath(url) else {
             fail(urlSchemeTask); return
         }
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -240,5 +189,71 @@ final class WebPanelController: NSViewController, WKScriptMessageHandler, WKURLS
     private func fail(_ task: WKURLSchemeTask) {
         task.didFailWithError(NSError(domain: "pcimg", code: 404))
         taskLock.lock(); liveTasks.remove(ObjectIdentifier(task)); taskLock.unlock()
+    }
+}
+
+// pcimg://thumb/ 后面是 encodeURIComponent 编码的完整绝对路径，只解码一次。
+func thumbnailPath(_ url: URL) -> String? {
+    guard let encoded = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+          let path = String(encoded.dropFirst()).removingPercentEncoding, path.hasPrefix("/") else { return nil }
+    return path
+}
+
+extension Store {
+    /// 两种 WebView 和离线回归使用相同的完整状态，不在每个时钟 tick 重读磁盘。
+    func webState(mode: String) -> [String: Any] {
+        let store = self
+        let s = store.settings
+        var folders: [[String: Any]] = []
+        for f in s.folders {
+            folders.append(["id": f.id.uuidString, "path": f.path,
+                            "name": f.isBuiltin ? "Bing 每日壁纸" : f.displayName,
+                            "enabled": f.enabled, "count": store.folderCounts[f.id] ?? 0,
+                            "builtin": f.isBuiltin])
+        }
+        let images = store.images.map { ["p": $0.path, "n": $0.lastPathComponent] }
+        return [
+            "mode": mode,
+            "running": store.isRunning,
+            "armed": store.armed,
+            "statusText": store.statusText,
+            "remaining": store.remaining,
+            "progress": store.progress,
+            "intervalLabel": s.intervalLabel,
+            "settings": [
+                "intervalValue": s.intervalValue,
+                "intervalUnit": s.intervalUnit.rawValue,
+                "order": s.order.rawValue,
+                "fillMode": s.fillMode.rawValue,
+                "fillColorHex": s.fillColorHex,
+                "minResolution": s.minResolution.rawValue,
+                "allScreens": s.allScreens,
+                "startOnLaunch": s.startOnLaunch,
+                "changeOnStart": s.changeOnStart,
+                "showCountdown": s.showCountdown,
+                "pauseWhileMirroring": s.pauseWhileMirroring,
+                "launchAtLogin": s.launchAtLogin,
+                "dailyMarket": s.dailyMarket,
+                "dailyResolution": s.dailyResolution
+            ],
+            "folders": folders,
+            "images": images,
+            "total": store.images.count,
+            "current": store.currentURL?.path ?? "",
+            "currentName": store.currentURL?.lastPathComponent ?? "",
+            "currentDir": store.currentURL?.deletingLastPathComponent().lastPathComponent ?? "",
+            "history": store.history.prefix(12).map { $0.path },
+            "blacklist": s.blacklist,
+            "scanning": store.isScanning,
+            "error": store.lastError ?? store.scanError ?? "",
+            "changesToday": store.changesToday,
+            "canPrev": store.canGoPrevious,
+            "dailyMode": s.dailyMode,
+            "dailyFetching": store.dailyFetching,
+            "dailyError": store.dailyError ?? "",
+            "daily": store.dailyInfo.map { ["date": $0.date, "title": $0.title, "copyright": $0.copyright, "path": $0.path, "url": $0.sourceURL, "market": $0.market] } ?? [:],
+            "dailyHistory": store.dailyHistory.map { ["date": $0.date, "path": $0.path, "title": $0.title] },
+            "markets": BingClient.markets
+        ]
     }
 }

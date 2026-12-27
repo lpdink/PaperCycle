@@ -134,6 +134,7 @@ enum LibraryScanner {
         let fm = FileManager.default
         // 内置源（Bing 缓存）优先认领文件，避免被父级用户文件夹递归重复计入
         let ordered = entries.sorted { ($0.isBuiltin ? 0 : 1) < ($1.isBuiltin ? 0 : 1) }
+        let disabledRoots = ordered.filter { $0.isBuiltin && !$0.enabled }.map { $0.path + "/" }
         for entry in ordered where entry.enabled {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: entry.path, isDirectory: &isDir) else {
@@ -148,7 +149,9 @@ enum LibraryScanner {
                                           includingPropertiesForKeys: [.isRegularFileKey],
                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
                     for case let url as URL in en where isImageFile(url) {
-                        found.append(url)
+                        if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                            found.append(url)
+                        }
                     }
                 }
             } else if isImageFile(URL(fileURLWithPath: entry.path)) {
@@ -158,14 +161,13 @@ enum LibraryScanner {
             var kept = 0
             for url in found {
                 let std = url.standardizedFileURL.path
-                if seen.contains(std) || blacklist.contains(std) { continue }
+                if blacklist.contains(std) || disabledRoots.contains(where: { std.hasPrefix($0) }) || !seen.insert(std).inserted { continue }
                 if let minSide = minShortSide, let size = pixelSize(of: url) {
                     if min(size.w, size.h) < minSide {
                         result.skippedLowRes += 1
                         continue
                     }
                 }
-                seen.insert(std)
                 result.urls.append(url)
                 kept += 1
             }

@@ -78,7 +78,7 @@ enum SelfTest {
 
         // 7. 引擎（注入 apply，不碰真实壁纸）
         let prefix = "papercycle.selftest.\(UUID().uuidString)"
-        let store = Store(prefix: prefix, autostart: false)
+        let store = Store(prefix: prefix, autostart: false, cacheDir: tmp.appendingPathComponent("empty-cache"))
         var applied: [URL] = []
         store.overrideWallpaperWrite { url in applied.append(url); return true }
         store.mutateSettingsForTest { $0.folders = [entry] }
@@ -119,7 +119,11 @@ enum SelfTest {
         store.resume()
         let blacklisted = store.currentURL!.standardizedFileURL.path
         store.blacklistCurrent()
-        check("blacklist removes & advances", store.settings.blacklist.contains(blacklisted) && store.currentURL?.standardizedFileURL.path != blacklisted)
+        let blacklistDeadline = Date().addingTimeInterval(3)
+        while store.isScanning && Date() < blacklistDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        check("blacklist removes & advances", !store.isScanning && store.settings.blacklist.contains(blacklisted) && store.currentURL != nil && store.currentURL?.standardizedFileURL.path != blacklisted)
         store.removeFromBlacklist(blacklisted)
         check("unblacklist rescans", !store.settings.blacklist.contains(blacklisted))
         for key in ["settings.v1", "current.v1", "history.v1", "today.date", "today.count"] {
@@ -166,17 +170,17 @@ enum SelfTest {
         if let parsed = BingClient.parseArchive(fixture.data(using: .utf8)!, market: "zh-CN") {
             check("bing archive parse", parsed.urlbase == "/th?id=OHR.Test_ZH-CN1" && parsed.date == "2026-12-12" && parsed.copyright == "© 测试")
         } else { check("bing archive parse", false) }
-        let nm = BingClient.nextMidnight(after: Date())
-        let nc = Calendar.current.dateComponents([.hour, .minute, .day], from: nm)
-        let tc = Calendar.current.dateComponents([.day], from: Date())
-        check("bing next midnight", nc.hour == 0 && nc.minute == 0 && nc.day == (tc.day ?? 0) + 1)
+        let today = Date()
+        let nm = BingClient.nextMidnight(after: today)
+        let nc = Calendar.current.dateComponents([.hour, .minute, .second], from: nm)
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: today)!
+        check("bing next midnight", nc.hour == 0 && nc.minute == 0 && nc.second == 0 && Calendar.current.isDate(nm, inSameDayAs: tomorrow))
 
         // 8c. Bing 每日引擎（注入 provider，不依赖网络）
         let prefix2 = "papercycle.selftest2.\(UUID().uuidString)"
-        let st2 = Store(prefix: prefix2, autostart: false)
         let bingCache = tmp.appendingPathComponent("bingcache")
         try? FileManager.default.createDirectory(at: bingCache, withIntermediateDirectories: true)
-        st2.dailyCacheDir = bingCache
+        let st2 = Store(prefix: prefix2, autostart: false, cacheDir: bingCache)
         let dailyImg = bingCache.appendingPathComponent("daily-demo.jpg")
         _ = DemoArt.writeImage(to: dailyImg, width: 1920, height: 1080, seed: 9)
         var nextDailyImage = dailyImg
@@ -318,11 +322,10 @@ func renderPreviews(outDir: String) {
     let urls = DemoArt.makeLibrary(in: lib)
     defer { try? fm.removeItem(at: tmp) }
 
-    let store = Store(prefix: "papercycle.preview.\(UUID().uuidString)", autostart: false)
-    store.overrideWallpaperWrite { _ in true }
     let previewCache = tmp.appendingPathComponent("bingcache")
     try? FileManager.default.createDirectory(at: previewCache, withIntermediateDirectories: true)
-    store.dailyCacheDir = previewCache
+    let store = Store(prefix: "papercycle.preview.\(UUID().uuidString)", autostart: false, cacheDir: previewCache)
+    store.overrideWallpaperWrite { _ in true }
     let dailyDemo = previewCache.appendingPathComponent("bing-daily-demo.jpg")
     _ = DemoArt.writeImage(to: dailyDemo, width: 1920, height: 1080, seed: 9)
     store.dailyProvider = { m, _, _, comp in
@@ -405,7 +408,7 @@ func renderPreviews(outDir: String) {
     snap(mode: "popover", tab: "wallpaper", size: NSSize(width: 380, height: 620), name: "popover-paused.png")
     store.resume()
 
-    let empty = Store(prefix: "papercycle.preview.empty.\(UUID().uuidString)", autostart: false)
+    let empty = Store(prefix: "papercycle.preview.empty.\(UUID().uuidString)", autostart: false, cacheDir: tmp.appendingPathComponent("empty-cache"))
     empty.overrideWallpaperWrite { _ in true }
     let panel = WebPanelController(store: empty, mode: "popover")
     var loaded = false
@@ -459,6 +462,9 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
         pass = pass && ok
     }
     let panel = WebPanelController(store: store, mode: "popover")
+    let previousHandler = store.tickHandler
+    store.tickHandler = { [weak panel] in panel?.pushState() }
+    defer { store.tickHandler = previousHandler }
     var loaded = false
     panel.onReady = { loaded = true }
     let win = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 380, height: 620),
@@ -565,7 +571,12 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
     check("context menu opens", js("document.getElementById('ctx').style.display") == "block")
     _ = js("__tap('#ctx [data-cmd=\"blacklistPath\"]')")
     spin(0.5)
-    check("context blacklist works", store.settings.blacklist.count == blBefore + 1)
+    check("context blacklist works", store.settings.blacklist.count == blBefore + 1
+          && store.settings.blacklist.contains(target) && !store.images.contains { $0.path == target })
+    // 内置源优先，首格可能就是后续每日入库断言所用的样图。
+    store.removeFromBlacklist(target)
+    spin(0.5)
+    check("unblacklist restores gallery", store.images.contains { $0.path == target })
 
     _ = js("__tap('[data-cmd=\"rescan\"]')")
     spin(0.8)
