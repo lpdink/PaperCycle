@@ -9,10 +9,7 @@ esac
 install_dir=$data_dir/papercycle
 applications_dir=$data_dir/applications
 
-modules=(app.py desktop.py engine.py)
-if [[ -f bing.py ]]; then
-    modules+=(bing.py)
-fi
+modules=(app.py desktop.py engine.py bing.py)
 for file in papercycle "${modules[@]}" ../Resources/ui.html ../LICENSE; do
     if [[ ! -f "$file" || ! -r "$file" ]]; then
         printf 'PaperCycle installation file is missing or unreadable: %s\n' "$file" >&2

@@ -15,9 +15,9 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -48,7 +48,7 @@ jobs:
           done
       - name: Upload macOS previews
         if: ${{ always() && steps.previews.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: previews
           path: build/previews
@@ -57,7 +57,7 @@ jobs:
         run: |
           ./Tools/make_dmg.sh
           hdiutil verify build/PaperCycle.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macOS
           path: build/PaperCycle.dmg
@@ -66,7 +66,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
@@ -79,9 +79,11 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s Linux -p 'test_*.py'
       - name: Smoke test the GTK app under Xvfb
         run: PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a ./Linux/papercycle --smoke-test
+      - name: Test the shared WebKit UI under Xvfb
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 -B Tools/test_ui.py
       - name: Build Linux archive
         run: ./Tools/make_linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Linux
           path: build/PaperCycle-Linux.tar.gz
