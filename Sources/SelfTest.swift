@@ -10,7 +10,7 @@ enum SelfTest {
             allPass = allPass && cond
         }
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("papercycle-selftest-\(UUID().uuidString)")
+        let tmp = fm.temporaryDirectory.libraryURL.appendingPathComponent("papercycle-selftest-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: tmp) }
 
         // 1. 间隔换算
@@ -294,6 +294,12 @@ enum SelfTest {
 }
 
 extension Store {
+    func printTestPaths() {
+        print("scanning=\(isScanning) folders=\(settings.folders) counts=\(folderCounts) blacklist=\(settings.blacklist)")
+        print("gallery=\(images.map { $0.path }) current=\(currentURL?.path ?? "") history=\(history.map { $0.path })")
+        print("daily=\(dailyInfo?.path ?? "") archive=\(dailyHistory.map { $0.path }) errors=\([lastError, scanError, dailyError].compactMap { $0 })")
+    }
+
     func overrideWallpaperWrite(_ apply: @escaping (URL) -> Bool) {
         var current: URL?
         wallpaperDisplays = {
@@ -317,7 +323,7 @@ func renderPreviews(outDir: String) {
     app.setActivationPolicy(.accessory)
     let fm = FileManager.default
     try? fm.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-    let tmp = fm.temporaryDirectory.appendingPathComponent("papercycle-preview-\(UUID().uuidString)")
+    let tmp = fm.temporaryDirectory.libraryURL.appendingPathComponent("papercycle-preview-\(UUID().uuidString)")
     let lib = tmp.appendingPathComponent("Aurora Demo Wallpapers")
     let urls = DemoArt.makeLibrary(in: lib)
     defer { try? fm.removeItem(at: tmp) }
@@ -569,14 +575,23 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
     """)
     spin(0.3)
     check("context menu opens", js("document.getElementById('ctx').style.display") == "block")
-    _ = js("__tap('#ctx [data-cmd=\"blacklistPath\"]')")
-    spin(0.5)
-    check("context blacklist works", store.settings.blacklist.count == blBefore + 1
-          && store.settings.blacklist.contains(target) && !store.images.contains { $0.path == target })
+    let menuTarget = js("document.querySelector('#ctx [data-cmd=\"blacklistPath\"]').dataset.arg")
+    let tapResult = js("__tap('#ctx [data-cmd=\"blacklistPath\"]')")
+    let end = Date().addingTimeInterval(4)
+    while Date() < end && (store.settings.blacklist.count == blBefore || store.isScanning) { spin(0.05) }
+    let blocked = menuTarget == target && tapResult == "ok" && !store.isScanning
+        && store.settings.blacklist.count == blBefore + 1 && store.settings.blacklist.contains(target)
+        && !store.images.contains { $0.path == target }
+    check("context blacklist works", blocked)
+    if !blocked {
+        print("target=\(target) menuTarget=\(menuTarget) tap=\(tapResult) previousCount=\(blBefore)")
+        store.printTestPaths()
+    }
     // 内置源优先，首格可能就是后续每日入库断言所用的样图。
-    store.removeFromBlacklist(target)
-    spin(0.5)
-    check("unblacklist restores gallery", store.images.contains { $0.path == target })
+    _ = js("__tap('#blocked [data-cmd=\"unblacklist\"]')")
+    let restoreEnd = Date().addingTimeInterval(4)
+    while Date() < restoreEnd && (store.settings.blacklist.contains(target) || store.isScanning) { spin(0.05) }
+    check("unblacklist restores gallery", store.settings.blacklist.count == blBefore && store.images.contains { $0.path == target })
 
     _ = js("__tap('[data-cmd=\"rescan\"]')")
     spin(0.8)
@@ -589,7 +604,7 @@ func interactionChecks(store: Store, spin: (Double) -> Void) {
     spin(0.8)
     check("daily mode suspends rotation", store.settings.dailyMode && !store.isRunning)
     check("daily provider applied", store.dailyInfo != nil && store.currentURL?.path == store.dailyInfo?.path)
-    check("daily image in gallery", store.images.contains(where: { $0.standardizedFileURL.path == URL(fileURLWithPath: store.dailyInfo!.path).standardizedFileURL.path }))
+    check("daily image in gallery", store.images.contains(where: { $0.path == store.dailyInfo?.path }))
     _ = js("__tap('[data-tab=\"wallpaper\"]')")
     spin(0.3)
     check("daily UI renders", jsTrue("document.getElementById('tabbody').innerHTML.includes('Bing 每日')"))

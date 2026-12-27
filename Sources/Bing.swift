@@ -9,6 +9,12 @@ struct DailyInfo: Codable, Equatable {
     var path: String        // 本地缓存文件
     var sourceURL: String
     var market: String
+
+    var normalized: DailyInfo {
+        var info = self
+        info.path = URL(fileURLWithPath: path).libraryURL.path
+        return info
+    }
 }
 
 enum BingClient {
@@ -77,9 +83,9 @@ enum BingClient {
         for f in files where f.pathExtension == "json" {
             if let data = try? Data(contentsOf: f),
                let info = try? JSONDecoder().decode(DailyInfo.self, from: data),
-               fm.fileExists(atPath: info.path) {
+               (try? URL(fileURLWithPath: info.path).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
                 let modified = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                infos.append((info, modified ?? .distantPast))
+                infos.append((info.normalized, modified ?? .distantPast))
             }
         }
         infos.sort {
@@ -89,6 +95,57 @@ enum BingClient {
         }
         var seen = Set<String>()
         return infos.compactMap { seen.insert($0.0.path).inserted ? $0.0 : nil }
+    }
+
+    // URLSession 回调可能交错。下载前查一次，提交时在锁内重新确认版本及文件名。
+    private static let cacheLock = NSLock()
+
+    /// 首张沿用原路径，来源变化时追加序号。即使早期版本被移除，仍按完整来源 URL 复用已有版本。
+    static func cachedOrStore(_ requested: DailyInfo, jpeg: Data? = nil) throws -> DailyInfo? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        let fm = FileManager.default
+        let target = URL(fileURLWithPath: requested.path, isDirectory: false)
+        let directory = target.deletingLastPathComponent().libraryURL
+        let base = directory.appendingPathComponent(target.lastPathComponent, isDirectory: false)
+        let stem = base.deletingPathExtension().lastPathComponent
+        let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        var info = requested
+        for file in files where file.pathExtension == "jpg" {
+            let name = file.deletingPathExtension().lastPathComponent
+            guard name == stem || name.hasPrefix(stem + "-") else { continue }
+            let sidecar = file.deletingPathExtension().appendingPathExtension("json")
+            guard let data = try? Data(contentsOf: sidecar),
+                  let old = try? JSONDecoder().decode(DailyInfo.self, from: data),
+                  old.normalized.path == file.libraryURL.path, old.sourceURL == requested.sourceURL,
+                  LibraryScanner.pixelSize(of: file) != nil else { continue }
+            info.path = file.libraryURL.path
+            try JSONEncoder().encode(info).write(to: sidecar, options: .atomic)
+            return info
+        }
+        guard let jpeg else { return nil }
+        var file = base
+        var sidecar = base.deletingPathExtension().appendingPathExtension("json")
+        var version = 1
+        // 保留已有文件（包括缺任一配对的旧版本），目录冲突明确报错。
+        var isDirectory: ObjCBool = false
+        while fm.fileExists(atPath: file.path, isDirectory: &isDirectory)
+            || fm.fileExists(atPath: sidecar.path, isDirectory: &isDirectory) {
+            if isDirectory.boolValue { throw CocoaError(.fileWriteFileExists) }
+            version += 1
+            file = directory.appendingPathComponent("\(stem)-\(version).jpg", isDirectory: false)
+            sidecar = file.deletingPathExtension().appendingPathExtension("json")
+        }
+        info.path = file.path
+        // 扫描器可见 JPEG 才算提交。元数据失败不会留下孤图，旧版本从不覆盖。
+        try JSONEncoder().encode(info).write(to: sidecar, options: .atomic)
+        do {
+            try jpeg.write(to: file, options: .atomic)
+        } catch {
+            try? fm.removeItem(at: sidecar)
+            throw error
+        }
+        return info
     }
 
     static func fetch(market: String, resolution: String, screenShortSide: Int,
@@ -114,22 +171,18 @@ enum BingClient {
             }
             let stem = "\(parsed.date)-\(market)-\(resolution)"
             let file = directory.appendingPathComponent(stem + ".jpg")
-            let sidecar = directory.appendingPathComponent(stem + ".json")
             let source = imageURL(market: market, urlbase: parsed.urlbase, resolution: resolution, screenShortSide: screenShortSide)
             let info = DailyInfo(date: parsed.date, title: parsed.title, copyright: parsed.copyright,
                                  path: file.path, sourceURL: source.absoluteString, market: market)
-            let finish = {
-                do {
-                    try JSONEncoder().encode(info).write(to: sidecar, options: .atomic)
-                    DispatchQueue.main.async { completion(info, nil) }
-                } catch {
-                    DispatchQueue.main.async { completion(nil, error) }
+            do {
+                if let hit = try cachedOrStore(info) {
+                    DispatchQueue.main.async { completion(hit, nil) }
+                    return
                 }
+            } catch {
+                DispatchQueue.main.async { completion(nil, error) }
+                return
             }
-            if FileManager.default.fileExists(atPath: file.path), LibraryScanner.pixelSize(of: file) != nil,
-               let metadata = try? Data(contentsOf: sidecar),
-               let previous = try? JSONDecoder().decode(DailyInfo.self, from: metadata),
-               previous.sourceURL == info.sourceURL { finish(); return }
             var imgReq = URLRequest(url: source, timeoutInterval: 60)
             imgReq.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
                             forHTTPHeaderField: "User-Agent")
@@ -142,8 +195,8 @@ enum BingClient {
                     return
                 }
                 do {
-                    try imgData.write(to: file, options: .atomic)
-                    finish()
+                    let stored = try cachedOrStore(info, jpeg: imgData)
+                    DispatchQueue.main.async { completion(stored, nil) }
                 } catch {
                     DispatchQueue.main.async { completion(nil, error) }
                 }

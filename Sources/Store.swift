@@ -55,12 +55,14 @@ final class Store: ObservableObject {
     private var rotationSnapshot: (running: Bool, remaining: TimeInterval?)?
     /// 每日图缓存目录（测试可注入）；作为内置图库源自动入库
     let dailyCacheDir: URL
-    private var dailyRequest: UUID?
+    private var dailyRequest: (id: UUID, day: Date)?
+    var clock: () -> Date = { Date() }
     private let offline: Bool
     private let defaults: UserDefaults?
 
     let prefix: String
     private var bag: [Int] = []
+    private var sequentialAttempt: URL?
     private var scanGeneration = UUID()
     private var scanAgain = false
     // 扫描可以被更新的扫描取代，用户的启动/切换意图则由最终结果消费。
@@ -75,23 +77,31 @@ final class Store: ObservableObject {
     init(prefix: String = "papercycle", autostart: Bool = true,
          cacheDir: URL = BingClient.cacheDir, offline: Bool = false) {
         self.prefix = prefix
-        self.dailyCacheDir = cacheDir
+        self.dailyCacheDir = cacheDir.libraryURL
         self.offline = offline
         let defaults = offline ? nil : UserDefaults.standard
         self.defaults = defaults
         if let data = defaults?.data(forKey: "\(prefix).settings.v1"),
-           let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+           var decoded = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            for i in decoded.folders.indices {
+                decoded.folders[i].path = URL(fileURLWithPath: decoded.folders[i].path).libraryURL.path
+            }
+            var seen = Set<String>()
+            decoded.blacklist = decoded.blacklist.map { URL(fileURLWithPath: $0).libraryURL.path }.filter { seen.insert($0).inserted }
             self.settings = decoded
         } else {
             self.settings = AppSettings()
         }
         if let path = defaults?.string(forKey: "\(prefix).current.v1"),
            FileManager.default.fileExists(atPath: path) {
-            self.currentURL = URL(fileURLWithPath: path)
+            self.currentURL = URL(fileURLWithPath: path).libraryURL
         }
         if let data = defaults?.data(forKey: "\(prefix).history.v1"),
            let paths = try? JSONDecoder().decode([String].self, from: data) {
-            self.history = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+            var seen = Set<String>()
+            self.history = paths.map { URL(fileURLWithPath: $0).libraryURL }.filter {
+                FileManager.default.fileExists(atPath: $0.path) && seen.insert($0.path).inserted
+            }
         }
         if defaults?.string(forKey: "\(prefix).today.date") == countDate {
             self.changesToday = defaults?.integer(forKey: "\(prefix).today.count") ?? 0
@@ -102,7 +112,7 @@ final class Store: ObservableObject {
         } else {
             syncLoginItemStatus()
         }
-        dailyHistory = BingClient.cachedInfos(in: cacheDir)
+        dailyHistory = BingClient.cachedInfos(in: dailyCacheDir)
         dailyInfo = dailyHistory.first
         if !dailyHistory.isEmpty { ensureBuiltinFolder() }
         rescan()
@@ -139,7 +149,7 @@ final class Store: ObservableObject {
         if old.folders != settings.folders || old.minResolution != settings.minResolution || old.blacklist != settings.blacklist {
             if old.blacklist != settings.blacklist {
                 let bl = Set(settings.blacklist)
-                images.removeAll { bl.contains($0.standardizedFileURL.path) }
+                images.removeAll { bl.contains($0.path) }
                 bag = []
             }
             rescan()
@@ -148,12 +158,12 @@ final class Store: ObservableObject {
             if let remaining = rotationSnapshot?.remaining {
                 rotationSnapshot?.remaining = min(remaining, settings.intervalSeconds)
             } else if isRunning && !pendingStart {
-                nextChange = Date().addingTimeInterval(settings.intervalSeconds)
+                nextChange = clock().addingTimeInterval(settings.intervalSeconds)
             } else if let pr = pausedRemaining {
                 pausedRemaining = min(pr, settings.intervalSeconds)
             }
         }
-        if old.order != settings.order { bag = [] }
+        if old.order != settings.order { bag = []; sequentialAttempt = nil }
         if old.dailyMarket != settings.dailyMarket || old.dailyResolution != settings.dailyResolution {
             invalidateDailyRequest()
             if settings.dailyMode { refreshDaily(apply: true) }
@@ -266,7 +276,7 @@ final class Store: ObservableObject {
         if settings.changeOnStart {
             advance(manual: false)
         } else {
-            nextChange = Date().addingTimeInterval(settings.intervalSeconds)
+            nextChange = clock().addingTimeInterval(settings.intervalSeconds)
         }
     }
 
@@ -274,7 +284,7 @@ final class Store: ObservableObject {
     func pause() {
         guard isRunning else { return }
         pendingStart = false
-        now = Date()
+        now = clock()
         pausedRemaining = max(0, nextChange?.timeIntervalSince(now) ?? settings.intervalSeconds)
         isRunning = false
         nextChange = nil
@@ -284,7 +294,7 @@ final class Store: ObservableObject {
     /// 继续：从冻结的剩余时间接着倒计时，不立即换图
     func resume() {
         guard !settings.dailyMode, !isRunning else { return }
-        now = Date()
+        now = clock()
         isRunning = true
         nextChange = now.addingTimeInterval(pausedRemaining ?? settings.intervalSeconds)
         pausedRemaining = nil
@@ -299,17 +309,20 @@ final class Store: ObservableObject {
     }
 
     /// 测试钩子：自测不跑 runloop 时手动同步时钟
-    func syncNow() { now = Date() }
+    func syncNow() { now = clock() }
 
-    private func tick() {
+    func tick() {
         let previous = now
-        now = Date()
+        now = clock()
         if !Calendar.current.isDate(previous, inSameDayAs: now) {
             changesToday = 0
-            countDate = Store.todayString()
+            countDate = Store.todayString(now)
         }
         if settings.dailyMode {
-            if !dailyFetching && (nextDailyChange == nil || now >= nextDailyChange!) {
+            // 午夜或唤醒时，昨日的在途请求不能阻塞今天的取图。
+            let due = dailyRequest.map { $0.day != Calendar.current.startOfDay(for: now) }
+                ?? (nextDailyChange.map { now >= $0 } ?? true)
+            if due {
                 refreshDaily(apply: true)
             }
             tickHandler?()
@@ -384,7 +397,10 @@ final class Store: ObservableObject {
         let idx: Int
         switch settings.order {
         case .sequential:
-            idx = RotationLogic.sequentialNext(current: currentIdx, count: images.count)
+            // 写屏失败仍推进下一次尝试的位置，不提交当前图、历史和统计。
+            let last = sequentialAttempt.flatMap { images.firstIndex(of: $0) } ?? currentIdx
+            idx = RotationLogic.sequentialNext(current: last, count: images.count)
+            sequentialAttempt = images[idx]
         case .shuffle:
             if bag.isEmpty { bag = RotationLogic.refillBag(count: images.count, avoiding: currentIdx) }
             idx = bag.removeLast()
@@ -393,14 +409,15 @@ final class Store: ObservableObject {
     }
 
     /// 应用指定图片（图库点击 / 历史回退 / 轮换）
-    func setWallpaper(to url: URL, manual: Bool = true) {
+    func setWallpaper(to target: URL, manual: Bool = true) {
+        let url = target.libraryURL
         if manual && dailyFetching {
             invalidateDailyRequest()
-            if settings.dailyMode { nextDailyChange = BingClient.nextMidnight() }
+            if settings.dailyMode { nextDailyChange = BingClient.nextMidnight(after: clock()) }
         }
         guard FileManager.default.fileExists(atPath: url.path), applyWallpaper(url) else {
             lastError = "设置壁纸失败：\(url.lastPathComponent)"
-            if isRunning { nextChange = Date().addingTimeInterval(settings.intervalSeconds) }
+            if isRunning { nextChange = clock().addingTimeInterval(settings.intervalSeconds) }
             tickHandler?()
             return
         }
@@ -410,17 +427,18 @@ final class Store: ObservableObject {
 
     /// 记录当前壁纸 / 历史 / 统计（轮换与每日模式共用）
     private func recordCurrent(_ url: URL) {
-        if pendingDailyWallpaper != nil || dailyInfo?.path == url.path { dailyApplyError = nil }
+        if pendingDailyWallpaper == url || dailyInfo?.path == url.path { dailyApplyError = nil }
         pendingDailyWallpaper = nil
         pendingStart = false
         pendingAdvance = false
         lastError = nil
-        now = Date()
+        now = clock()
         if isRunning {
             nextChange = now.addingTimeInterval(settings.intervalSeconds)
         } else if !settings.dailyMode {
             pausedRemaining = settings.intervalSeconds
         }
+        sequentialAttempt = nil
         currentURL = url
         history.removeAll { $0 == url }
         history.insert(url, at: 0)
@@ -434,7 +452,7 @@ final class Store: ObservableObject {
     }
 
     private func bumpTodayCount() {
-        let today = Store.todayString()
+        let today = Store.todayString(now)
         if countDate != today {
             countDate = today
             changesToday = 0
@@ -457,16 +475,18 @@ final class Store: ObservableObject {
 
     func blacklistCurrent() {
         guard let cur = currentURL else { return }
-        mutateBlacklistAdd(cur.standardizedFileURL.path)
+        mutateBlacklistAdd(cur.path)
         if !settings.dailyMode { advance(manual: true) }
     }
 
-    func mutateBlacklistAdd(_ path: String) {
+    func mutateBlacklistAdd(_ input: String) {
+        let path = URL(fileURLWithPath: input).libraryURL.path
         guard !settings.blacklist.contains(path) else { return }
         settings.blacklist.append(path)
     }
 
-    func removeFromBlacklist(_ path: String) {
+    func removeFromBlacklist(_ input: String) {
+        let path = URL(fileURLWithPath: input).libraryURL.path
         mutateSettings { $0.blacklist.removeAll { $0 == path } }
         rescan()
     }
@@ -511,15 +531,15 @@ final class Store: ObservableObject {
 
     // MARK: Bing 每日模式
 
-    static func todayString() -> String {
+    static func todayString(_ date: Date = Date()) -> String {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: Date())
+        return f.string(from: date)
     }
 
     /// 开启：挂起轮换（记住状态）并立即取今日图；关闭：恢复轮换
     func setDailyMode(_ on: Bool) {
         guard on != settings.dailyMode else { return }
-        now = Date()
+        now = clock()
         invalidateDailyRequest()
         if on {
             let left = nextChange.map { max(0, $0.timeIntervalSince(now)) } ?? pausedRemaining
@@ -558,7 +578,8 @@ final class Store: ObservableObject {
     func refreshDaily(apply: Bool) {
         invalidateDailyRequest()
         let request = UUID()
-        dailyRequest = request
+        let day = Calendar.current.startOfDay(for: clock())
+        dailyRequest = (request, day)
         dailyFetching = true
         tickHandler?()
         let mkt = settings.dailyMarket
@@ -570,24 +591,31 @@ final class Store: ObservableObject {
         }
         provider(mkt, res, short) { [weak self] info, err in
             guard let self else { return }
-            let active = self.dailyRequest == request
-            let cached = info.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            let completed = self.clock()
+            let active = self.dailyRequest?.id == request
+            let auto = self.settings.dailyMode
+            let crossedDay = auto && day != Calendar.current.startOfDay(for: completed)
+            let cached = info.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0.normalized : nil }
             // 旧请求也可能已落盘。只更新缓存与图库，不接管新请求、桌面或调度。
             if let cached {
-                self.indexDaily(cached, active: active)
+                self.indexDaily(cached, active: active && !crossedDay)
             }
             guard active else { return }
+            // 回调也可能先于唤醒通知到达。以本地发起日判断，不比较不同市场的图片日期。
+            if crossedDay {
+                self.refreshDaily(apply: true)
+                return
+            }
             self.dailyRequest = nil
             self.dailyFetching = false
-            let auto = self.settings.dailyMode
             if let cached {
                 self.dailyInfo = cached
-                self.nextDailyChange = auto ? BingClient.nextMidnight() : nil
+                self.nextDailyChange = auto ? BingClient.nextMidnight(after: completed) : nil
                 if apply { self.applyDaily(cached) }
             } else {
                 let reason = err?.localizedDescription ?? (info == nil ? "网络错误" : "缓存文件不存在")
                 self.dailyFetchError = "Bing 取图失败：\(reason)" + (auto ? " · 30 分钟后重试" : "")
-                self.nextDailyChange = auto ? Date().addingTimeInterval(1800) : nil
+                self.nextDailyChange = auto ? completed.addingTimeInterval(1800) : nil
             }
             self.tickHandler?()
         }
@@ -601,7 +629,7 @@ final class Store: ObservableObject {
         }
         let source = ensureBuiltinFolder()
         // 大图库全量扫描可能很慢。先按同一套过滤规则加入新文件，再校准排序、去重和归属。
-        let file = URL(fileURLWithPath: info.path).standardizedFileURL
+        let file = URL(fileURLWithPath: info.path)
         if source.enabled && file.deletingLastPathComponent().path == source.path && !images.contains(where: { $0.path == file.path }) {
             let minSide = settings.minResolution.minShortSide(screenShortSide: screenShortSide())
             let hit = LibraryScanner.scan(entries: [FolderEntry(path: file.path)], minShortSide: minSide,
@@ -637,7 +665,7 @@ final class Store: ObservableObject {
     func addFolders(_ urls: [URL]) {
         var added = 0
         for url in urls {
-            let path = url.standardizedFileURL.path
+            let path = url.libraryURL.path
             if settings.folders.contains(where: { $0.path == path }) { continue }
             mutateSettings { $0.folders.append(FolderEntry(path: path)) }
             added += 1
@@ -654,7 +682,7 @@ final class Store: ObservableObject {
     /// Bing 每日缓存作为内置图库源：取到的每日图自动进入轮换池，可随意切换
     @discardableResult
     private func ensureBuiltinFolder() -> FolderEntry {
-        let path = dailyCacheDir.standardizedFileURL.path
+        let path = dailyCacheDir.path
         if let i = settings.folders.firstIndex(where: { $0.path == path }) {
             if !settings.folders[i].isBuiltin { mutateSettings { $0.folders[i].builtin = true } }
             return settings.folders[i]
