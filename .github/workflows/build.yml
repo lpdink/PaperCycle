@@ -21,12 +21,42 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - name: Build universal macOS app
-        run: ./build.sh
+      - name: Build and verify universal macOS app
+        id: macos_app
+        run: |
+          ./build.sh
+          codesign --verify --deep --strict --verbose=2 build/PaperCycle.app
       - name: Run macOS offline tests
         run: ./build/PaperCycle --offline-test
-      - name: Build disk image
-        run: ./Tools/make_dmg.sh
+      - name: Run macOS interactions and capture previews
+        id: previews
+        if: ${{ !cancelled() && steps.macos_app.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NSUnbufferedIO: 'YES'
+        run: |
+          set -o pipefail
+          mkdir -p build/previews
+          ./build/PaperCycle.app/Contents/MacOS/PaperCycle --render-previews build/previews 2>&1 | tee build/previews/interaction.log
+          grep -Fx 'INTERACTION PASS' build/previews/interaction.log
+          for image in window-full.png popover-wallpaper.png popover-library.png popover-settings.png \
+                       popover-daily.png popover-paused.png popover-empty.png; do
+            if [[ ! -s "build/previews/$image" ]]; then
+              echo "Missing or empty preview: $image" >&2
+              exit 1
+            fi
+          done
+      - name: Upload macOS previews
+        if: ${{ always() && steps.previews.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: previews
+          path: build/previews
+          if-no-files-found: error
+      - name: Build and verify disk image
+        run: |
+          ./Tools/make_dmg.sh
+          hdiutil verify build/PaperCycle.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: macOS
@@ -49,8 +79,16 @@ jobs:
         run: /usr/bin/python3 -m unittest discover -s Linux -p 'test_*.py'
       - name: Smoke test the GTK app under Xvfb
         run: PATH="/usr/bin:$PATH" dbus-run-session -- xvfb-run -a ./Linux/papercycle --smoke-test
-      - name: Build Linux archive
-        run: ./Tools/make_linux.sh
+      - name: Build Linux archive with the offline README
+        run: |
+          ./Tools/make_linux.sh
+          archive=build/PaperCycle-Linux.tar.gz
+          stage=$(mktemp -d build/.linux-readme.XXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar --extract --gzip --same-permissions --file="$archive" -C "$stage"
+          install -m 0644 README.md "$stage/PaperCycle/"
+          tar -czf "$stage/PaperCycle-Linux.tar.gz" -C "$stage" PaperCycle
+          mv -fT -- "$stage/PaperCycle-Linux.tar.gz" "$archive"
       - uses: actions/upload-artifact@v4
         with:
           name: Linux
