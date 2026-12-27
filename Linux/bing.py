@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -49,6 +50,10 @@ def _valid_jpeg(source) -> bool:
         return False
 
 
+def _version(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
 def _read_info(sidecar: Path) -> dict | None:
     """Derive the local path from the sidecar, including after a data-dir move."""
     try:
@@ -57,11 +62,12 @@ def _read_info(sidecar: Path) -> dict | None:
         if not isinstance(info, dict) or path.is_symlink() or not path.is_file():
             return None
         day = date.fromisoformat(info['date']).isoformat()
-        if info['market'] not in MARKETS or sidecar.stem not in {
+        if not all(isinstance(info.get(k), str) for k in ('title', 'copyright', 'sourceURL')):
+            return None
+        stem = sidecar.stem.removesuffix('-' + _version(info['sourceURL']))
+        if info['market'] not in MARKETS or stem not in {
             f"{day}-{info['market']}-{res}" for res in RESOLUTIONS
         }:
-            return None
-        if not all(isinstance(info.get(k), str) for k in ('title', 'copyright', 'sourceURL')):
             return None
         return dict(date=day, market=info['market'], title=info['title'],
                     copyright=info['copyright'], url=info['sourceURL'], path=str(path))
@@ -102,14 +108,35 @@ def fetch(cache: Path, market: str, resolution: str, screen_short_side: int) -> 
     uhd = resolution == 'uhd' or (resolution == 'screen' and screen_short_side >= 2160)
     url = host + base + ('_UHD.jpg' if uhd else '_1920x1080.jpg')
     path = cache / f'{day}-{market}-{resolution}.jpg'
+    # The first URL owns the legacy name. Further versions keep their own stable
+    # path so the desktop, recent history and WebKit previews retain the old bytes.
+    versioned = path.with_name(f'{path.stem}-{_version(url)}.jpg')
+    previous = _read_info(path.with_suffix('.json'))
+    if (not previous or previous['url'] != url) and (path.exists() or versioned.exists()):
+        path = versioned
+        previous = _read_info(path.with_suffix('.json'))
+        if path.exists() and (not previous or previous['url'] != url):
+            raise FileExistsError(f'缓存文件来源不匹配：{path.name}')
+
     sidecar = path.with_suffix('.json')
-    previous = _read_info(sidecar)
-    if not previous or previous['url'] != url or not _valid_jpeg(path):
+    data = None
+    if not previous or not _valid_jpeg(path):
         data = _download(url, 32 * 1024 * 1024)
         if not _valid_jpeg(io.BytesIO(data)):
             raise ValueError('Bing 图片无效或不完整')
-        atomic_write(path, data)
     info = dict(date=day, market=market, sourceURL=url, path=str(path),
                 title=entry.get('title') or '', copyright=entry.get('copyright') or '')
+    if not isinstance(info['title'], str) or not isinstance(info['copyright'], str):
+        raise ValueError('Bing 图片信息无效')
+    # Publish JPEG last. Readers require the pair, so a metadata write failure
+    # can never expose an unrecorded download to rotation.
+    new_sidecar = not sidecar.exists()
     atomic_write(sidecar, json.dumps(info, ensure_ascii=False).encode())
+    if data is not None:
+        try:
+            atomic_write(path, data)
+        except OSError:
+            if new_sidecar:
+                sidecar.unlink(missing_ok=True)
+            raise
     return str(path)

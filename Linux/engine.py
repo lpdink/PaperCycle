@@ -97,6 +97,7 @@ class Engine:
         self._bag = []
         self._history = []
         self._current = ''
+        self._sequence_cursor = ''
         self._day = _today()
         self._changes = 0
         self._error = ''
@@ -106,7 +107,7 @@ class Engine:
         self._resume_after_daily = False
         self._daily_mode = False
         self._daily_due = None
-        self._fetch_error = self._daily_apply_error = ''
+        self._fetch_error = self._daily_apply_error = self._failed_daily_path = ''
         self._daily = {}
         self._infos = []
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='Bing')
@@ -120,9 +121,9 @@ class Engine:
     def start(self):
         if self._started or self._closed:
             return
-        self._started = True
-        self._cache.mkdir(parents=True, exist_ok=True)
         self._load()
+        self._cache.mkdir(parents=True, exist_ok=True)
+        self._started = True
         self._scan()
         autostart = self._settings['startOnLaunch'] and bool(self._images)
         if self._daily_mode:
@@ -144,8 +145,7 @@ class Engine:
         except FileNotFoundError:
             return
         except (OSError, ValueError) as exc:
-            self._error = f'读取设置失败：{exc}'
-            return
+            raise RuntimeError(f'读取设置失败：{self._config} · {exc}') from exc
         settings = saved.get('settings')
         if isinstance(settings, dict):
             for key in _DEFAULTS:
@@ -208,7 +208,9 @@ class Engine:
                 missing.append(folder['name'])
                 continue
             before = len(images)
-            for path in sorted(_files(root), key=_natural_key):
+            # Use the same cache snapshot as dailyHistory, including during downloads.
+            files = (i['path'] for i in self._infos) if folder['builtin'] else _files(root)
+            for path in sorted(files, key=_natural_key):
                 # Parent folders and file aliases cannot bypass a disabled Bing source.
                 if path in seen or (not folder['builtin'] and path.startswith(str(self._cache) + '/')):
                     continue
@@ -220,6 +222,9 @@ class Engine:
         if images != self._images:
             self._bag.clear()
         self._images = images
+        if not images and self._deadline is not None:
+            self._deadline = None
+            self._scan_error = self._scan_error or '图库为空，已停止轮换'
         self._history = [p for p in self._history if os.path.isfile(p)][:24]
         if self._current not in self._history:
             self._current = ''
@@ -253,6 +258,7 @@ class Engine:
 
     def _record(self, path):
         self._current = path
+        self._sequence_cursor = ''
         if path in self._bag:
             self._bag.remove(path)
         self._history = [path] + [p for p in self._history if p != path][:23]
@@ -272,12 +278,14 @@ class Engine:
         except Exception as exc:  # desktop backends report failures through the callback
             message = f'{Path(path).name} · {exc}'
             if daily:
+                self._failed_daily_path = path
                 self._daily_apply_error = f'每日壁纸应用失败：{message}'
             else:
                 self._error = f'设置壁纸失败：{message}'
             return
         self._error = ''
-        self._daily_apply_error = ''
+        if path == self._failed_daily_path:
+            self._daily_apply_error = self._failed_daily_path = ''
         self._record(path)
 
     def _advance(self):
@@ -288,8 +296,11 @@ class Engine:
             self._deadline = None
             return
         if self._settings['order'] == 'sequential':
-            i = self._images.index(self._current) + 1 if self._current in self._images else 0
+            # Move past unsupported files without treating the attempt as an applied image.
+            after = self._sequence_cursor if self._sequence_cursor in self._images else self._current
+            i = self._images.index(after) + 1 if after in self._images else 0
             path = self._images[i % len(self._images)]
+            self._sequence_cursor = path
         else:
             if not self._bag:
                 self._bag = self._images.copy()
@@ -317,17 +328,17 @@ class Engine:
         else:
             self._wanted = None
             self._daily_due = None
-            self._fetch_error = self._daily_apply_error = ''
+            self._fetch_error = ''
             if self._resume_after_daily:
                 delay = self._interval if self._paused is None else self._paused
-                self._deadline = time.time() + delay
+                self._deadline = time.time() + delay if self._images else None
                 self._paused = None
             self._resume_after_daily = False
 
     def _request_daily(self):
         # Keep only the most recent intent. A matching in-flight download can serve it.
         self._auto_apply = True
-        self._fetch_error = self._daily_apply_error = ''
+        self._fetch_error = self._daily_apply_error = self._failed_daily_path = ''
         self._daily_due = None
         self._submit_daily()
 
@@ -360,8 +371,11 @@ class Engine:
         if not info:
             self._fetch_error = 'Bing 取图失败：' + (failure or '无法读取缓存')
             if self._daily_mode:
-                self._daily_due = min(time.time() + 1800, _midnight())
-                self._fetch_error += ' · 30 分钟内重试'
+                # A manual selection supersedes the in-flight request, including its retry.
+                self._daily_due = _midnight()
+                if self._auto_apply:
+                    self._daily_due = min(time.time() + 1800, self._daily_due)
+                    self._fetch_error += ' · 30 分钟内重试'
             return
         self._daily = info
         if self._daily_mode:
@@ -370,7 +384,7 @@ class Engine:
             self._show(path, daily=True)
 
     def tick(self):
-        if self._closed:
+        if self._closed or not self._started:
             return
         self._reset_day()
         if self._future is not None and self._future.done():
@@ -399,6 +413,7 @@ class Engine:
             if self._paused is not None:
                 self._paused = min(self._paused, self._interval)
         if key == 'order':
+            self._sequence_cursor = ''
             self._bag.clear()
         elif key == 'minResolution':
             self._scan()
@@ -407,10 +422,10 @@ class Engine:
                 self._request_daily()
             else:
                 self._wanted = None
-                self._fetch_error = self._daily_apply_error = ''
+                self._fetch_error = ''
 
     def dispatch(self, cmd: str, arg=None):
-        if self._closed:
+        if self._closed or not self._started:
             return
         if cmd == 'setting' and isinstance(arg, dict):
             self._change_setting(arg.get('key'), arg.get('value'))
@@ -421,9 +436,7 @@ class Engine:
         elif cmd == 'toggleRun':
             self._toggle()
         elif cmd in ('next', 'prev', 'set', 'dailySet'):
-            # A later explicit selection wins over a slow response.
-            self._auto_apply = False
-            if cmd == 'next':
+            if cmd == 'next' and not self._daily_mode:
                 self._advance()
             elif cmd == 'prev' and self._current and len(self._history) > 1:
                 self._show(self._history[1])
@@ -431,6 +444,10 @@ class Engine:
                 self._show(arg)
             elif cmd == 'dailySet' and any(i['path'] == arg for i in self._infos):
                 self._show(arg, daily=True)
+            else:
+                return
+            # A later explicit selection wins over a slow response.
+            self._auto_apply = False
         elif cmd == 'addFolders' and isinstance(arg, list):
             for path in arg:
                 self._add_folder(path)
@@ -447,12 +464,10 @@ class Engine:
             path = self._current if cmd == 'blacklist' else _path(arg)
             if path and path not in self._blacklist:
                 self._blacklist.append(path)
-                if path == self._current:
-                    self._current = ''
                 self._scan()
-                if cmd == 'blacklist':
-                    self._auto_apply = False
-                    self._advance()
+            if path and cmd == 'blacklist' and not self._daily_mode:
+                self._auto_apply = False
+                self._advance()
         elif cmd == 'unblacklist':
             if arg in self._blacklist:
                 self._blacklist.remove(arg)
@@ -461,6 +476,7 @@ class Engine:
             self._scan()
         elif cmd == 'dismissError':
             self._error = self._scan_error = ''
+            self._daily_apply_error = self._failed_daily_path = ''
         else:
             return
         self._save()
